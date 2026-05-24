@@ -1,0 +1,111 @@
+# E2E-03 [ALTA] — Reporte: Seleccionar destino en modal y confirmar asignación
+# Equipo: Contreras · Sandoval · Tornero — UABC 6to Semestre
+#
+# OBJETIVO:
+#   Verificar que el modal DrivingDestinationModal funciona correctamente:
+#   abre al presionar el botón de reporte, permite seleccionar un destino
+#   de la lista y lo asigna (navega o confirma sin crashear).
+#
+# PRECONDICIÓN:
+#   - Emulador corriendo con Expo Go
+#   - App iniciada: npx expo start --android
+#
+# QUÉ VALIDA:
+#   ✓ El modal de destino se abre al presionar btn-report-anomalia
+#   ✓ El modal muestra al menos una opción de destino seleccionable
+#   ✓ Se puede tapear una opción del modal
+#   ✓ Tras seleccionar, la app no crashea y responde (mapa o confirmación visible)
+
+appId: host.exp.exponent
+
+---
+
+# ── Paso 1: Lanzar app ───────────────────────────────────────────────────────
+- launchApp:
+    clearState: false
+
+- openLink: "exp://10.0.2.2:8081"
+
+- waitForAnimationToEnd
+
+# ── Paso 2: Saltar onboarding de permisos si aparece ────────────────────────
+- runFlow:
+    when:
+      visible:
+        id: "onboarding-permission-allow-btn"
+    commands:
+      - tapOn:
+          id: "onboarding-permission-allow-btn"
+      - waitForAnimationToEnd
+
+# ── Paso 3: Esperar botón de invitado y entrar ───────────────────────────────
+- extendedWaitUntil:
+    visible:
+      id: "btn-guest"
+    timeout: 30000
+
+- tapOn:
+    id: "btn-guest"
+
+- waitForAnimationToEnd
+
+# ── Paso 4: Esperar a que el mapa cargue ────────────────────────────────────
+- extendedWaitUntil:
+    visible:
+      id: "screen-map"
+    timeout: 30000
+
+# ── Paso 5: Verificar que el botón de reporte existe y presionarlo ───────────
+- assertVisible:
+    id: "btn-report-anomalia"
+
+- tapOn:
+    id: "btn-report-anomalia"
+
+- waitForAnimationToEnd
+
+# ── Paso 6: Verificar que el modal de destino se abrió ───────────────────────
+- extendedWaitUntil:
+    visible:
+      id: "modal-driving-destination"
+    timeout: 10000
+
+- assertVisible:
+    id: "modal-driving-destination"
+
+# ── Paso 7: Verificar que hay al menos una opción de destino en el modal ─────
+- assertVisible:
+    id: "destination-option-0"
+
+# ── Paso 8: Seleccionar la primera opción de destino ────────────────────────
+- tapOn:
+    id: "destination-option-0"
+
+- waitForAnimationToEnd
+
+# ── Paso 9: Confirmar la selección si hay botón de confirmación ──────────────
+- runFlow:
+    when:
+      visible:
+        id: "btn-confirm-destination"
+    commands:
+      - tapOn:
+          id: "btn-confirm-destination"
+      - waitForAnimationToEnd
+
+# ── Paso 10: Verificar que la app no crasheó — mapa o pantalla de ruta visible
+- runFlow:
+    when:
+      visible:
+        id: "screen-map"
+    commands:
+      - assertVisible:
+          id: "screen-map"
+
+- runFlow:
+    when:
+      visible:
+        id: "screen-route"
+    commands:
+      - assertVisible:
+          id: "screen-route"

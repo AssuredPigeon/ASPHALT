@@ -108,7 +108,14 @@ export default function DrivingDestinationModal({
   };
 
   return (
-    <Modal visible={visible} animationType="fade" transparent statusBarTranslucent>
+    <Modal
+      visible={visible}
+      animationType="fade"
+      transparent
+      statusBarTranslucent
+      onRequestClose={onClose}
+      testID="modal-destination"
+    >
       {/* Fondo semitransparente — al tocarlo se cierra */}
       <Pressable style={styles.backdrop} onPress={onClose}>
 

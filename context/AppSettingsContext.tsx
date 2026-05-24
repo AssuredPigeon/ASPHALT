@@ -3,6 +3,14 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 
 export type DistanceUnit = 'mi' | 'km';
 
+export interface VehicleProfile {
+  marca: string;
+  modelo: string;
+  año: number;
+  tipo_suspension: 'blanda' | 'normal' | 'deportiva' | 'neumática';
+  id_vehiculo?: number;
+}
+
 export interface AppSettings {
   // General
   units: DistanceUnit;
@@ -14,6 +22,9 @@ export interface AppSettings {
   voiceVolume:   number;   // 0..1
   muteCalls:     boolean;
   selectedVoice: string;   // identifier de la voz del sistema, vacío = voz por defecto
+
+  // Vehicle (Beta update)
+  selectedVehicle: VehicleProfile | null;
 }
 
 interface AppSettingsContextValue extends AppSettings {
@@ -29,6 +40,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   voiceVolume:   0.7,
   muteCalls:     true,
   selectedVoice: '',
+  selectedVehicle: null,
 };
 
 const AppSettingsContext = createContext<AppSettingsContextValue | null>(null);

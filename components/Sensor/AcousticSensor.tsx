@@ -77,7 +77,7 @@ export function AcousticSensor({ drivingMode }: AcousticSensorProps) {
       );
       setRecording(newRecording);
     } catch (err) {
-      console.error('Fallo al iniciar la grabacion', err);
+      console.log('AcousticSensor start error (likely emulator or mic busy):', err);
     } finally {
       setIsProcessing(false);
     }

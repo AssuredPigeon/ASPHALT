@@ -1,3 +1,4 @@
+import { useAuth } from '@/context/AuthContext';
 import { lightTheme } from '@/theme/light';
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -5,24 +6,32 @@ import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 type Props = {
   onPress?: () => void;
+  testID?: string;
 };
 
 const { colors } = lightTheme;
 
-export default function GuestButton({ onPress }: Props) {
+export default function GuestButton({ onPress, testID }: Props) {
   const router = useRouter(); // Hook
   const { t } = useTranslation();
+  const { loginAsGuest } = useAuth();
 
-  const handlePress = () => {
+  const handlePress = async () => {
     if (onPress) {
       onPress(); // Ejecuta
     } else {
-      router.replace('/(tabs)'); // Navega
+      try {
+        await loginAsGuest();
+        router.replace('/(tabs)'); // Navega
+      } catch (err) {
+        console.error("Error logging in as guest:", err);
+        router.replace('/(tabs)');
+      }
     }
   };
 
   return (
-    <Pressable style={styles.button} onPress={handlePress}>
+    <Pressable testID={testID} style={styles.button} onPress={handlePress}>
       <View style={styles.content}>
         <Image
           source={require('../../assets/icons/user.png')}
@@ -33,6 +42,7 @@ export default function GuestButton({ onPress }: Props) {
     </Pressable>
   );
 }
+
 
 const styles = StyleSheet.create({
   button: {

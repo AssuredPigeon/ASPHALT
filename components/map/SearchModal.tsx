@@ -72,6 +72,52 @@ export default function SearchModal({
     { name: t('search.categories.Cafeterías'),  category: 'Cafeterías',  icon: 'cafe-outline'       as IoniconsName },
   ];
 
+  const CATEGORY_QUERIES: Record<string, string> = {
+    Hoteles:     'hotel',
+    Almuerzo:    'restaurant',
+    Gasolineras: 'fuel',
+    Motel:       'motel',
+    Cafeterías:  'cafe',
+  };
+
+  const handlePressCategory = async (category: string, name: string) => {
+    setQuery(name);
+    setLoading(true);
+
+    const lat = location?.coords.latitude ?? 32.5149; // Fallback a Tijuana
+    const lon = location?.coords.longitude ?? -117.0382;
+    const term = CATEGORY_QUERIES[category] || category;
+
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(term)}&lat=${lat}&lon=${lon}&format=json&addressdetails=1&limit=10`,
+        {
+          headers: {
+            'User-Agent': 'AsphaltApp/1.0',
+            'Accept':     'application/json',
+          },
+        }
+      );
+
+      if (!res.ok) {
+        setResults([]);
+        return;
+      }
+
+      const data = await res.json();
+      const mapped = data.map((item: any) => ({
+        ...item,
+        category, // Inyectar categoría para el icono en la lista
+      }));
+      setResults(mapped);
+    } catch (e) {
+      console.log('Error buscando categoría:', e);
+      setResults([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const searchLocation = async (text: string) => {
     setQuery(text);
     if (text.length < 3) { setResults([]); return; }
@@ -162,6 +208,18 @@ export default function SearchModal({
               placeholderTextColor={theme.colors.inputPlaceholder}
               selectionColor={theme.colors.primary}
             />
+            {query.length > 0 && (
+              <Pressable
+                onPress={() => {
+                  setQuery('');
+                  setResults([]);
+                }}
+                style={{ padding: 6, marginRight: 4 }}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons name="close-circle" size={18} color={theme.colors.textSecondary} />
+              </Pressable>
+            )}
             <Pressable
               onPress={onClose}
               style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
@@ -235,31 +293,6 @@ export default function SearchModal({
             ListHeaderComponent={
               query.length === 0 ? (
                 <View>
-                  {/* Encuentra cerca */}
-                  <Text style={styles.sectionTitle}>{t('search.nearby')}</Text>
-                  <FlatList
-                    data={nearbyCategories}
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    keyExtractor={(item) => item.name}
-                    contentContainerStyle={{ paddingBottom: theme.spacing[1] }}
-                    renderItem={({ item }) => (
-                      <TouchableOpacity
-                        style={styles.categoryItem}
-                        activeOpacity={0.75}
-                        onPress={() => handleSelect({
-                          lat:      location?.coords.latitude  ?? 0,
-                          lon:      location?.coords.longitude ?? 0,
-                          name:     item.name,
-                          category: item.category,
-                        })}
-                      >
-                        <Ionicons name={item.icon} size={20} color={theme.colors.text} />
-                        <Text style={styles.categoryText}>{item.name}</Text>
-                      </TouchableOpacity>
-                    )}
-                  />
-
                   {/* Header de Recientes con botón "Borrar todo" */}
                   {recentSearches.length > 0 && (
                     <View style={styles.sectionHeader}>

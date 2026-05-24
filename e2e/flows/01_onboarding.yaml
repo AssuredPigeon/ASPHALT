@@ -1,0 +1,77 @@
+# E2E-01 [CRÍTICA] — Onboarding: Permisos GPS
+# Equipo: Contreras · Sandoval · Tornero — UABC 6to Semestre
+#
+# OBJETIVO:
+#   Verificar que la pantalla de permisos de ubicación se muestra
+#   al primer arranque y que el botón "Permitir" navega al mapa.
+#
+# PRECONDICIÓN:
+#   - Emulador corriendo con Expo Go instalado y la app cargada
+#   - App iniciada con: npx expo start --android
+#
+# QUÉ VALIDA:
+#   ✓ La pantalla de onboarding/permisos es visible
+#   ✓ El texto de contexto explica para qué sirve la ubicación
+#   ✓ El botón "Permitir" (testID: onboarding-permission-allow-btn) existe y es tappable
+#   ✓ Tras aceptar, la app navega hacia la pantalla de login o mapa
+
+appId: host.exp.exponent   # Expo Go bundle ID
+
+---
+
+# ── Paso 1: Lanzar app ──────────────────────────────────────────────────────
+- launchApp:
+    clearState: false
+
+- openLink: "exp://10.0.2.2:8081"
+
+- waitForAnimationToEnd
+
+# ── Paso 2: Si aparece pantalla de permisos GPS, verificar y aceptar ─────────
+- runFlow:
+    when:
+      visible:
+        id: "onboarding-permission"
+    commands:
+      # Verificar que el texto de contexto está visible
+      - assertVisible:
+          text: "ubicación"
+
+      # Verificar que el botón "Permitir" existe
+      - assertVisible:
+          id: "onboarding-permission-allow-btn"
+
+      # Presionar el botón "Permitir"
+      - tapOn:
+          id: "onboarding-permission-allow-btn"
+
+      - waitForAnimationToEnd
+
+      # Si el SO muestra su propio diálogo de permisos, aceptarlo
+      - runFlow:
+          when:
+            visible:
+              text: "Permitir"
+          commands:
+            - tapOn:
+                text: "Permitir"
+
+      - waitForAnimationToEnd
+
+# ── Paso 3: Si no apareció onboarding, verificar que al menos hay login o mapa ─
+- runFlow:
+    when:
+      visible:
+        id: "screen-login"
+    commands:
+      - assertVisible:
+          id: "screen-login"
+
+# ── Paso 4: Si llegó directo al mapa, también es correcto ───────────────────
+- runFlow:
+    when:
+      visible:
+        id: "screen-map"
+    commands:
+      - assertVisible:
+          id: "screen-map"

@@ -1,4 +1,5 @@
-import { createContext, useContext, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { createContext, useContext, useEffect, useState } from 'react';
 
 // Configuración global del mapa que se comparte entre pantallas
 interface MapSettings {
@@ -7,10 +8,26 @@ interface MapSettings {
 }
 
 const MapSettingsContext = createContext<MapSettings | undefined>(undefined);
+const MAP_VIEW_KEY = '@map_view_mode';
 
 export const MapSettingsProvider = ({ children }: { children: React.ReactNode }) => {
   // Por defecto 2D según el requerimiento
-  const [mapView, setMapView] = useState<'2d' | '3d'>('2d');
+  const [mapView, setMapViewVal] = useState<'2d' | '3d'>('2d');
+
+  useEffect(() => {
+    AsyncStorage.getItem(MAP_VIEW_KEY)
+      .then((saved) => {
+        if (saved === '2d' || saved === '3d') {
+          setMapViewVal(saved);
+        }
+      })
+      .catch(console.warn);
+  }, []);
+
+  const setMapView = (v: '2d' | '3d') => {
+    setMapViewVal(v);
+    AsyncStorage.setItem(MAP_VIEW_KEY, v).catch(console.warn);
+  };
 
   return (
     <MapSettingsContext.Provider value={{ mapView, setMapView }}>

@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { useAppSettings } from '../../context/AppSettingsContext';
 
 /** Distancia Haversine en metros */
 function getDistanceMeters(
@@ -27,12 +28,13 @@ const AVG_SPEED_KMH = 40;
 interface Props {
   destination:  { lat: number; lon: number; name: string };
   location:     Location.LocationObject | null;
-  useImperial?: boolean; // TODO: conectar con AppSettingsContext
 }
 
-export default function TripInfoBar({ destination, location, useImperial = false }: Props) {
+export default function TripInfoBar({ destination, location }: Props) {
   const { theme } = useTheme();
   const styles    = makeStyles(theme);
+  const { units } = useAppSettings();
+  const useImperial = units === 'mi';
 
   const [distText,     setDistText]     = useState('—');
   const [timeText,     setTimeText]     = useState('—');

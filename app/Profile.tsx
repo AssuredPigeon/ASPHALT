@@ -8,32 +8,25 @@ import { Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'rea
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import BadgeGrid from '../components/ui/BadgeGrid';
 import HistoryCard from '../components/ui/HistoryCard';
-
+import { useAppSettings } from '@/context/AppSettingsContext';
+import api from '@/services/api';
+import React, { useEffect, useState } from 'react';
 
 // badges estaticas
-const ALL_BADGES: Badge[] = [
+const FALLBACK_BADGES: Badge[] = [
   { id: 1, icon: 'navigate', earned: true },
   { id: 2, icon: 'search', earned: true },
   { id: 3, icon: 'star', earned: true },
   { id: 4, icon: 'lock-closed', earned: false },
-  { id: 5, icon: 'lock-closed', earned: false },
-  { id: 6, icon: 'lock-closed', earned: false },
 ]
 
-
-// En perfil SOLO mostramos las ganadas
-const EARNED_BADGES = ALL_BADGES.filter(b => b.earned)
-
-// as const: literal exacto, permite un tipo estrictamente controlado
-const REPORTS = [
-  { id: '1', street: 'Blvd. Agua Caliente', time: 'hace 2 horas', status: 'confirmado' as const },
-  { id: '2', street: 'Av. Revolución', time: 'ayer', status: 'confirmado' as const },
-  { id: '3', street: 'Calle 5ta', time: 'hace 3 días', status: 'pendiente' as const },
+const FALLBACK_REPORTS = [
+  { id: '1', street: 'Blvd. Agua Caliente', time: 'Hace 2 horas', status: 'confirmado' as const },
+  { id: '2', street: 'Av. Revolución', time: 'Ayer', status: 'confirmado' as const },
 ]
 
-const TRIPS = [
+const FALLBACK_TRIPS = [
   { id: '1', route: 'Casa → Trabajo', date: 'Hoy, 7:42 AM', km: '12.4 km' },
-  { id: '2', route: 'Plaza Río → Mesa de Otay', date: 'Ayer, 6:15 PM', km: '8.7 km' },
 ]
 
 // Items visibles en el resumen antes del "Ver más"
@@ -47,10 +40,88 @@ export default function ProfileScreen() {
   const insets = useSafeAreaInsets() // El posicionamiento de capa
   const { user, logout } = useAuth();
   const { t } = useTranslation();
+  const { units } = useAppSettings();
 
-  // permite copia superficial
-  const previewReports = REPORTS.slice(0, REPORTS_PREVIEW)
-  const previewTrips = TRIPS.slice(0, TRIPS_PREVIEW)
+  const [previewReports, setPreviewReports] = useState<any[]>([])
+  const [previewTrips, setPreviewTrips] = useState<any[]>([])
+  const [earnedBadges, setEarnedBadges] = useState<Badge[]>([])
+
+  useEffect(() => {
+    const fetchProfileData = async () => {
+      // Si es invitado o no hay usuario, cargar fallbacks de prueba locales
+      if (!user || user.id_usuario === -1) {
+        setPreviewReports(FALLBACK_REPORTS);
+        
+        const isImperial = units === 'mi';
+        const convertedTrips = FALLBACK_TRIPS.map(t => {
+          const rawKm = 12.4;
+          const distStr = isImperial 
+            ? `${(rawKm * 0.621371).toFixed(1)} mi` 
+            : `${rawKm.toFixed(1)} km`;
+          return { ...t, km: distStr };
+        });
+        setPreviewTrips(convertedTrips);
+        
+        setEarnedBadges(FALLBACK_BADGES.filter(b => b.earned));
+        return;
+      }
+
+      try {
+        // 1. Obtener viajes (GET /api/viajes)
+        const tripsRes = await api.get('/api/viajes');
+        const tripsList = (tripsRes.data?.viajes || []).slice(0, TRIPS_PREVIEW);
+        const mappedTrips = tripsList.map((v: any) => {
+          const isImperial = units === 'mi';
+          const distStr = isImperial 
+            ? `${(Number(v.distancia_km || 0) * 0.621371).toFixed(1)} mi` 
+            : `${Number(v.distancia_km || 0).toFixed(1)} km`;
+
+          return {
+            id: String(v.id_viaje),
+            route: `Viaje en ${v.marca || 'Vehículo'} ${v.modelo || ''}`,
+            date: v.inicio_timestamp ? new Date(v.inicio_timestamp).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }) : 'Sin fecha',
+            km: distStr,
+          };
+        });
+        setPreviewTrips(mappedTrips.length > 0 ? mappedTrips : FALLBACK_TRIPS);
+
+        // 2. Obtener reportes (GET /api/users/contributions)
+        const reportsRes = await api.get('/api/users/contributions');
+        const reportsList = (reportsRes.data?.contributions || []).slice(0, REPORTS_PREVIEW);
+        const mappedReports = reportsList.map((r: any) => {
+          return {
+            id: String(r.id_anomalia),
+            street: r.calle_nombre || `Bache en lat:${Number(r.latitud).toFixed(3)}`,
+            time: r.fecha ? new Date(r.fecha).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }) : 'Sin fecha',
+            status: r.estado === 'reportado' ? 'pendiente' : r.estado || 'pendiente',
+          };
+        });
+        setPreviewReports(mappedReports.length > 0 ? mappedReports : FALLBACK_REPORTS);
+
+        // 3. Obtener insignias (GET /api/gamificacion/badges)
+        try {
+          const badgesRes = await api.get('/api/gamificacion/badges');
+          const badgesList = badgesRes.data?.badges || [];
+          const mappedBadges = badgesList.map((b: any, idx: number) => ({
+            id: b.id_insignia || idx,
+            icon: b.icono || 'star',
+            earned: true,
+          }));
+          setEarnedBadges(mappedBadges.length > 0 ? mappedBadges : FALLBACK_BADGES.filter(b => b.earned));
+        } catch (e) {
+          setEarnedBadges(FALLBACK_BADGES.filter(b => b.earned));
+        }
+
+      } catch (err) {
+        console.error('Error fetching profile stats:', err);
+        setPreviewReports(FALLBACK_REPORTS);
+        setPreviewTrips(FALLBACK_TRIPS);
+        setEarnedBadges(FALLBACK_BADGES.filter(b => b.earned));
+      }
+    };
+
+    fetchProfileData();
+  }, [user, units]);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
@@ -103,7 +174,7 @@ export default function ProfileScreen() {
               marginBottom: spacing[4],
             }}>
               {user?.fecha_registro
-                ? `${t('profile.joinedPrefix')} ${Math.floor((Date.now() - new Date(user.fecha_registro).getTime()) / 86400000)} ${t('profile.joinedSuffix')}`
+                ? `${t('profile.joinedPrefix')} ${Math.max(0, Math.floor((Date.now() - new Date(user.fecha_registro).getTime()) / 86400000))} ${t('profile.joinedSuffix')}`
                 : t('profile.joined')}
             </Text>
             <TouchableOpacity
@@ -152,7 +223,7 @@ export default function ProfileScreen() {
               {t('profile.badgesHint')}
             </Text>
             {/* Solo muestra badges ganadas, sin candados */}
-            <BadgeGrid badges={EARNED_BADGES} />
+            <BadgeGrid badges={earnedBadges} />
           </View>
 
           <View style={[styles.divider, { backgroundColor: colors.divider, marginVertical: spacing[5] }]} />

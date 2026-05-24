@@ -33,6 +33,7 @@ export function SensorManager({ location, isDriving, onInitiateDriving }: Sensor
     return (
       <View style={styles.wrapper}>
         <TouchableOpacity
+          testID="btn-report-anomalia"
           style={styles.initBtn}
           onPress={onInitiateDriving}
           activeOpacity={0.85}

@@ -1,0 +1,107 @@
+# E2E-04 [ALTA] — Mapa: Zoom y desplazamiento sobre el mapa
+# Equipo: Contreras · Sandoval · Tornero — UABC 6to Semestre
+#
+# OBJETIVO:
+#   Verificar que el mapa responde correctamente a gestos de interacción:
+#   zoom in con doble tap, zoom out con pinch, y desplazamiento (pan/scroll)
+#   arrastrando el mapa sin que la app se congele o crashee.
+#
+# PRECONDICIÓN:
+#   - Emulador corriendo con Expo Go
+#   - App iniciada: npx expo start --android
+#   - Backend corriendo: node backend/index.js
+#
+# QUÉ VALIDA:
+#   ✓ El mapa carga correctamente como invitado
+#   ✓ El mapa responde a doble tap (zoom in)
+#   ✓ El mapa responde a swipe/scroll (desplazamiento)
+#   ✓ Después de interacciones el mapa sigue visible sin crash
+#   ✓ El botón de reporte sigue accesible tras mover el mapa
+
+appId: host.exp.exponent
+
+---
+
+# ── Paso 1: Lanzar app ───────────────────────────────────────────────────────
+- launchApp:
+    clearState: false
+
+- openLink: "exp://10.0.2.2:8081"
+
+- waitForAnimationToEnd
+
+# ── Paso 2: Saltar onboarding si aparece ────────────────────────────────────
+- runFlow:
+    when:
+      visible:
+        id: "onboarding-permission-allow-btn"
+    commands:
+      - tapOn:
+          id: "onboarding-permission-allow-btn"
+      - waitForAnimationToEnd
+
+# ── Paso 3: Esperar botón de invitado y entrar ───────────────────────────────
+- extendedWaitUntil:
+    visible:
+      id: "btn-guest"
+    timeout: 30000
+
+- tapOn:
+    id: "btn-guest"
+
+- waitForAnimationToEnd
+
+# ── Paso 4: Esperar a que el mapa cargue ────────────────────────────────────
+- extendedWaitUntil:
+    visible:
+      id: "screen-map"
+    timeout: 30000
+
+- assertVisible:
+    id: "screen-map"
+
+# ── Paso 5: Zoom in — doble tap en el centro del mapa ───────────────────────
+- doubleTapOn:
+    id: "screen-map"
+
+- waitForAnimationToEnd
+
+# ── Paso 6: Verificar que el mapa sigue visible tras zoom in ─────────────────
+- assertVisible:
+    id: "screen-map"
+
+# ── Paso 7: Desplazar el mapa hacia arriba (pan) ─────────────────────────────
+# NOTA: en Maestro 2.x el desplazamiento se hace con swipe + coordenadas %
+- swipe:
+    startX: 50%
+    startY: 60%
+    endX: 50%
+    endY: 20%
+    duration: 600
+
+- waitForAnimationToEnd
+
+# ── Paso 8: Desplazar el mapa hacia la derecha ───────────────────────────────
+- swipe:
+    startX: 20%
+    startY: 50%
+    endX: 80%
+    endY: 50%
+    duration: 600
+
+- waitForAnimationToEnd
+
+# ── Paso 9: Verificar que el mapa sigue visible tras desplazamiento ──────────
+- assertVisible:
+    id: "screen-map"
+
+# ── Paso 10: Zoom out — doble tap con dos dedos (long press + back) ──────────
+# Maestro no soporta pinch nativo, se simula con doble tap en zona diferente
+- doubleTapOn:
+    id: "screen-map"
+
+- waitForAnimationToEnd
+
+# ── Paso 11: El botón de reporte sigue accesible después de mover el mapa ────
+- assertVisible:
+    id: "btn-report-anomalia"

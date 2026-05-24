@@ -5,6 +5,10 @@ import { Accelerometer } from 'expo-sensors';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, View } from 'react-native';
+import { useAppSettings } from '../../context/AppSettingsContext';
+import { useDrivingMode } from '../../context/DrivingModeContext';
+import { useAuth } from '../../context/AuthContext';
+import api from '@/services/api';
 
 // Kalman Filter
 // Rastrea la LÍNEA BASE (gravedad normal) para detectar desviaciones.
@@ -56,6 +60,9 @@ export function SensorModule({ location }: SensorProps) {
   const { theme } = useTheme();
   const styles    = makeStyles(theme);
   const { t }     = useTranslation();
+  const { selectedVehicle, units } = useAppSettings();
+  const { activeTripId } = useDrivingMode();
+  const { user } = useAuth();
 
   const [{ x, y, z }, setData]          = useState({ x: 0, y: 0, z: 0 });
   const [anomalia,    setAnomalia]       = useState(0);
@@ -65,6 +72,7 @@ export function SensorModule({ location }: SensorProps) {
   const [severidad,   setSeveridad]     = useState<Severidad>('Ninguna');
 
   const resetTimer   = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastReportTime = useRef<number>(0);
 
   {/* Usamos refs para leer el estado ACTUAL dentro del callback del acelerómetro.
    Sin esto, severidad y velocidad siempre valdrían su valor inicial ("Ninguna", 0)
@@ -76,14 +84,18 @@ export function SensorModule({ location }: SensorProps) {
   useEffect(() => { severidadRef.current = severidad; }, [severidad]);
   useEffect(() => { velocidadRef.current = velocidad; }, [velocidad]);
 
-  // Velocidad desde GPS (m/s → km/h)
+  // Velocidad desde GPS (m/s → km/h o mph)
   useEffect(() => {
     if (location?.coords.speed != null && location.coords.speed >= 0) {
-      setVelocidad(location.coords.speed * 3.6);
+      if (units === 'mi') {
+        setVelocidad(location.coords.speed * 2.236936); // a mph
+      } else {
+        setVelocidad(location.coords.speed * 3.6); // a km/h
+      }
     } else {
       setVelocidad(0);
     }
-  }, [location]);
+  }, [location, units]);
 
   const _subscribe = () => {
     setSubscription(
@@ -108,11 +120,24 @@ export function SensorModule({ location }: SensorProps) {
   };
 
   const detectarImpacto = (delta: number) => {
-    const UMBRAL_LEVE     = 0.20;
-    const UMBRAL_MODERADO = 0.45;
-    const UMBRAL_SEVERO   = 0.85;
+    // Calibración de suspensión:
+    // blanda absorbe vibraciones: reducir umbrales (-15%) para capturar anomalías.
+    // deportiva transmite vibraciones: aumentar umbrales (+20%) para evitar falsos positivos.
+    let factor = 1.0;
+    if (selectedVehicle) {
+      switch (selectedVehicle.tipo_suspension) {
+        case 'blanda': factor = 0.85; break;
+        case 'deportiva': factor = 1.20; break;
+        case 'neumática': factor = 0.95; break;
+        default: factor = 1.0; break;
+      }
+    }
 
-    // Detectar baches solo cuando el auto va a más de 5 km/h.
+    const UMBRAL_LEVE     = 0.20 * factor;
+    const UMBRAL_MODERADO = 0.45 * factor;
+    const UMBRAL_SEVERO   = 0.85 * factor;
+
+    // Detectar baches solo cuando el auto va a más de 5 km/h o 3 mph.
     const enMovimiento = velocidadRef.current > 5;
 
     if (enMovimiento) {
@@ -121,6 +146,9 @@ export function SensorModule({ location }: SensorProps) {
           clearTimeout(resetTimer.current);
           resetTimer.current = null;
         }
+
+        const isPothole = delta > UMBRAL_MODERADO;
+        const currentSeveridad: Severidad = delta > UMBRAL_SEVERO ? 'Severo' : isPothole ? 'Moderado' : 'Leve';
 
         if (delta > UMBRAL_SEVERO) {
           setMensaje('critical');
@@ -132,6 +160,23 @@ export function SensorModule({ location }: SensorProps) {
           setMensaje('irregularity');
           setSeveridad('Leve');
         }
+
+        // Subir reporte a backend si es un bache (Severo/Moderado) y no es invitado
+        const now = Date.now();
+        if (isPothole && location && now - lastReportTime.current > 6000) {
+          lastReportTime.current = now;
+          if (user && user.id_usuario !== -1) {
+            api.post('/api/anomalias', {
+              latitud: location.coords.latitude,
+              longitud: location.coords.longitude,
+              id_tipo: 1, // 1 = Bache
+              severidad: currentSeveridad.toLowerCase(),
+              id_viaje: activeTripId,
+              confianza: 75,
+            }).catch(e => console.log('Error al reportar bache:', e.message));
+          }
+        }
+
       } else {
         if (!resetTimer.current && severidadRef.current !== 'Ninguna') {
           resetTimer.current = setTimeout(() => {
@@ -163,7 +208,7 @@ export function SensorModule({ location }: SensorProps) {
       <View style={[styles.dot, { backgroundColor: getDotColor(severidad, theme) }]} />
 
       {/* Velocidad compacta */}
-      <Text style={styles.speed}>{velocidad.toFixed(1)} <Text style={styles.unit}>km/h</Text></Text>
+      <Text style={styles.speed}>{velocidad.toFixed(1)} <Text style={styles.unit}>{units === 'mi' ? 'mph' : 'km/h'}</Text></Text>
 
       {/* Separador visual */}
       <View style={styles.divider} />

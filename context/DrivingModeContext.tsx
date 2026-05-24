@@ -1,6 +1,5 @@
 import React, { createContext, useContext, useState } from 'react';
 
-// Datos del destino seleccionado
 export interface DrivingDestination {
   lat:  number;
   lon:  number;
@@ -17,6 +16,8 @@ interface DrivingModeContextType {
   setSoundMode: (m: SoundMode) => void;
   startDriving: (dest: DrivingDestination) => void;
   stopDriving:  () => void;
+  activeTripId: number | null;
+  setActiveTripId: (id: number | null) => void;
 }
 
 const DrivingModeContext = createContext<DrivingModeContextType | undefined>(undefined);
@@ -24,6 +25,7 @@ const DrivingModeContext = createContext<DrivingModeContextType | undefined>(und
 export const DrivingModeProvider = ({ children }: { children: React.ReactNode }) => {
   const [isDriving,   setIsDriving]   = useState(false);
   const [destination, setDestination] = useState<DrivingDestination | null>(null);
+  const [activeTripId, setActiveTripId] = useState<number | null>(null);
 
   // Por defecto narración completa — el usuario puede bajar a alertas o silencio
   const [soundMode, setSoundMode] = useState<SoundMode>('narration');
@@ -36,6 +38,7 @@ export const DrivingModeProvider = ({ children }: { children: React.ReactNode })
   const stopDriving = () => {
     setIsDriving(false);
     setDestination(null);
+    setActiveTripId(null);
     setSoundMode('narration'); // Resetear audio al detener
   };
 
@@ -47,6 +50,8 @@ export const DrivingModeProvider = ({ children }: { children: React.ReactNode })
       setSoundMode,
       startDriving,
       stopDriving,
+      activeTripId,
+      setActiveTripId,
     }}>
       {children}
     </DrivingModeContext.Provider>

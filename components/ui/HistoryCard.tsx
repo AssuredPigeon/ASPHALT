@@ -7,14 +7,19 @@ type Props = {
   title: string
   subtitle: string
   right?: string
-  status?: 'confirmado' | 'pendiente'
+  // Estado del reporte/viaje
+  status?: 'confirmado' | 'pendiente' | 'resuelto'
 }
 
 export default function HistoryCard({ type, title, subtitle, right, status }: Props) {
   const { theme } = useTheme()
   const { colors, typography, borderRadius } = theme
 
-  const dotColor = status === 'confirmado' ? '#22C55E' : '#F59E0B'
+  const dotColor = status === 'confirmado' 
+    ? '#22C55E' 
+    : status === 'resuelto' 
+      ? '#3B82F6' 
+      : '#F59E0B'
 
   return (
     <View style={styles.row}>
@@ -50,9 +55,10 @@ export default function HistoryCard({ type, title, subtitle, right, status }: Pr
         status ? ( // Si existe: Renderiza, sino, nada
           <View style={[styles.statusBadge, {
             backgroundColor: status === 'confirmado'
-            // nullish coalescing operator: si existe, se usa y respeta, si no, usa el fallback
               ? colors.successMuted  ?? 'rgba(34,197,94,0.12)'
-              : colors.warningMuted  ?? 'rgba(245,158,11,0.12)',
+              : status === 'resuelto'
+                ? colors.primaryMuted ?? 'rgba(59,130,246,0.12)'
+                : colors.warningMuted  ?? 'rgba(245,158,11,0.12)',
           }]}>
             <Text style={[styles.statusText, {
               color:      dotColor,

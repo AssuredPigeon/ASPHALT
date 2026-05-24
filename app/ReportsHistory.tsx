@@ -2,17 +2,27 @@ import { useTheme } from '@/theme'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
 import { useTranslation } from 'react-i18next'
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import HistoryCard from '../components/ui/HistoryCard'
+import { useAuth } from '@/context/AuthContext'
+import api from '@/services/api'
+import React, { useEffect, useState } from 'react'
 
-const REPORTS = [
-  { id: '1', street: 'Blvd. Agua Caliente', time: 'hace 2 horas',  status: 'confirmado'  },
-  { id: '2', street: 'Av. Revolución',       time: 'ayer',          status: 'confirmado'  },
-  { id: '3', street: 'Calle 5ta',            time: 'hace 3 días',   status: 'pendiente'   },
-  { id: '4', street: 'Blvd. Díaz Ordaz',     time: 'hace 5 días',   status: 'confirmado' },
-  { id: '5', street: 'Av. Tecnológico',      time: 'hace 1 semana', status: 'pendiente'   },
-] as const
+const MOCK_REPORTS = [
+  { id: '1', street: 'Blvd. Agua Caliente', time: 'Hace 2 horas',  status: 'confirmado' as const  },
+  { id: '2', street: 'Av. Revolución',       time: 'Ayer',          status: 'confirmado' as const  },
+  { id: '3', street: 'Calle 5ta',            time: 'Hace 3 días',   status: 'pendiente' as const   },
+  { id: '4', street: 'Blvd. Díaz Ordaz',     time: 'Hace 5 días',   status: 'confirmado' as const },
+  { id: '5', street: 'Av. Tecnológico',      time: 'Hace 1 semana', status: 'pendiente' as const   },
+]
+
+type ReportItem = {
+  id: string;
+  street: string;
+  time: string;
+  status: 'confirmado' | 'pendiente' | 'resuelto';
+};
 
 export default function ReportsHistoryScreen() {
   const router = useRouter()
@@ -20,6 +30,50 @@ export default function ReportsHistoryScreen() {
   const { colors, typography, spacing, borderRadius } = theme
   const insets = useSafeAreaInsets()
   const { t } = useTranslation()
+  const { user } = useAuth()
+
+  const [reports, setReports] = useState<ReportItem[]>([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    const fetchReports = async () => {
+      if (!user || user.id_usuario === -1) {
+        setReports(MOCK_REPORTS);
+        setLoading(false);
+        return;
+      }
+
+      try {
+        const res = await api.get('/api/users/contributions');
+        const list = res.data?.contributions || [];
+        const mapped = list.map((r: any) => {
+          const dateStr = r.fecha 
+            ? new Date(r.fecha).toLocaleDateString('es-MX', {
+                day: 'numeric',
+                month: 'short',
+                hour: '2-digit',
+                minute: '2-digit',
+              })
+            : 'Sin fecha';
+          
+          return {
+            id: String(r.id_anomalia),
+            street: r.calle_nombre || `${r.tipo_nombre || 'Bache'} en lat:${Number(r.latitud).toFixed(4)}`,
+            time: dateStr,
+            status: r.estado === 'reportado' ? 'pendiente' : r.estado || 'pendiente',
+          };
+        });
+        setReports(mapped);
+      } catch (err) {
+        console.error('Error fetching reports:', err);
+        setReports(MOCK_REPORTS);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchReports();
+  }, [user]);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
@@ -55,27 +109,31 @@ export default function ReportsHistoryScreen() {
             fontSize: typography.fontSize.sm,
             marginBottom: spacing[4],
           }}>
-            {t('reports.total', { count: REPORTS.length })}
+            {t('reports.total', { count: reports.length })}
           </Text>
 
           {/* Lista completa */}
-          <View style={[styles.cardContainer, {
-            backgroundColor: colors.backgroundSecondary,
-            borderColor: colors.border,
-            borderRadius: borderRadius.lg,
-          }]}>
-            {REPORTS.map((r, i) => (
-              <View key={r.id} style={i < REPORTS.length - 1 ? styles.borderBottom : undefined}>
-                <HistoryCard
-                  type="report"
-                  title={r.street}
-                  subtitle={r.time}
-                  right={r.status}
-                  status={r.status}
-                />
-              </View>
-            ))}
-          </View>
+          {loading ? (
+            <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 24 }} />
+          ) : (
+            <View style={[styles.cardContainer, {
+              backgroundColor: colors.backgroundSecondary,
+              borderColor: colors.border,
+              borderRadius: borderRadius.lg,
+            }]}>
+              {reports.map((r, i) => (
+                <View key={r.id} style={i < reports.length - 1 ? styles.borderBottom : undefined}>
+                  <HistoryCard
+                    type="report"
+                    title={r.street}
+                    subtitle={r.time}
+                    right={r.status}
+                    status={r.status as 'confirmado' | 'pendiente' | 'resuelto'}
+                  />
+                </View>
+              ))}
+            </View>
+          )}
 
         </View>
       </ScrollView>

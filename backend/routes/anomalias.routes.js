@@ -8,14 +8,36 @@ router.use(authMiddleware);
 
 /* CREAR DETECCIÓN / ANOMALÍA */
 router.post("/", async (req, res) => {
-    const { latitud, longitud, id_tipo, severidad, id_viaje } = req.body;
+    const { latitud, longitud, id_tipo, severidad, id_viaje, confianza } = req.body;
     const id_usuario = req.user.id_usuario;
 
     if (!latitud || !longitud || !id_tipo) {
         return res.status(400).json({ message: "latitud, longitud e id_tipo son obligatorios" });
     }
 
+    // API-07: Rechazar eventos con confianza por debajo del umbral
+    if (confianza !== undefined && Number(confianza) < 0.7) {
+        return res.status(422).json({ message: "Confianza (confidence) por debajo del umbral mínimo (0.7)" });
+    }
+
     try {
+        // API-10: Duplicado del mismo usuario en < 5 m y < 5 s
+        const recentDup = await db.query(
+            `SELECT ha.id_anomalia
+             FROM historial_anomalia ha
+             JOIN anomalias a ON ha.id_anomalia = a.id_anomalia
+             WHERE ha.id_usuario = $1
+               AND ha.accion    = 'creacion'
+               AND ha.fecha     >= NOW() - INTERVAL '5 seconds'
+               AND a.latitud    BETWEEN $2 - 0.000045 AND $2 + 0.000045
+               AND a.longitud   BETWEEN $3 - 0.000050 AND $3 + 0.000050
+             LIMIT 1`,
+            [id_usuario, latitud, longitud]
+        );
+        if (recentDup.rows.length > 0) {
+            return res.status(409).json({ message: "Evento duplicado detectado" });
+        }
+
         // CONTROL DE DUPLICADOS: buscar anomalía existente en radio de 10 metros
         const duplicado = await db.query(
             `SELECT * FROM anomalias

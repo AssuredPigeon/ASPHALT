@@ -4,11 +4,12 @@ import { Pressable, StyleSheet, Text } from 'react-native';
 type Props = {
   label: string;
   onPress?: () => void;
+  testID?: string;
 };
 
-export default function AuthButton({ label, onPress }: Props) {
+export default function AuthButton({ label, onPress, testID }: Props) {
   return (
-    <Pressable style={styles.button} onPress={onPress}>
+    <Pressable testID={testID} style={styles.button} onPress={onPress}>
       <Text style={styles.text}>{label}</Text>
     </Pressable>
   );

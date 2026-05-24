@@ -6,15 +6,17 @@ import { StyleSheet, TextInput, TextInputProps, View } from 'react-native';
   hereda todas las props normales de TextInput */}
 type Props = {
   icon: keyof typeof Ionicons.glyphMap;
+  testID?: string;
 } & TextInputProps;
 
 const { colors } = lightTheme;
 
-export default function AuthInput({ icon, ...inputProps }: Props) {
+export default function AuthInput({ icon, testID, ...inputProps }: Props) {
   return (
     <View style={styles.container}>
       <Ionicons name={icon} size={18} color={colors.inputPlaceholder} />
       <TextInput
+        testID={testID}
         placeholderTextColor={colors.inputPlaceholder}
         style={styles.input}
         {...inputProps}

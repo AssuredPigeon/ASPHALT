@@ -13,8 +13,12 @@ const router = express.Router();
 /* REGISTER */
 router.post("/register", async (req, res) => {
   const { email, password } = req.body;
-  console.log("REGISTER HIT");
-  console.log(req.body);
+
+  // API-08: Validar formato de email
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!email || !emailRegex.test(email)) {
+    return res.status(422).json({ message: "Email inválido: formato incorrecto" });
+  }
 
   try {
     const exists = await db.query(
@@ -28,12 +32,20 @@ router.post("/register", async (req, res) => {
 
     const passwordHash = await bcrypt.hash(password, 10);
 
-    await db.query(
-      "INSERT INTO usuarios (email, password_hash, nombre) VALUES ($1, $2, $3)",
+    // API-01: RETURNING * para generar token con el nuevo usuario
+    const result = await db.query(
+      "INSERT INTO usuarios (email, password_hash, nombre) VALUES ($1, $2, $3) RETURNING *",
       [email, passwordHash, "Usuario"],
     );
 
-    res.json({ message: "Usuario registrado correctamente" });
+    const newUser    = result.rows[0];
+    const accessToken = generateAccessToken(newUser);
+
+    return res.status(201).json({
+      message : "Usuario registrado correctamente",
+      token   : accessToken,
+      user    : { id_usuario: newUser.id_usuario, email: newUser.email, nombre: newUser.nombre },
+    });
   } catch (error) {
     res.status(500).json({ message: "Error al registrar usuario" });
   }
@@ -320,7 +332,7 @@ router.post("/reset-password", async (req, res) => {
   }
 });
 
-/* REFRESH TOKEN */
+/* REFRESH TOKEN — SEC-07: token de un solo uso (rotación) */
 router.post("/refresh", async (req, res) => {
   const { refreshToken } = req.body;
 
@@ -337,7 +349,7 @@ router.post("/refresh", async (req, res) => {
     );
 
     if (result.rows.length === 0) {
-      return res.status(403).json({ message: "Refresh token inválido" });
+      return res.status(401).json({ message: "Token ya usado o inválido" });
     }
 
     const storedToken = result.rows[0];
@@ -345,6 +357,12 @@ router.post("/refresh", async (req, res) => {
     if (new Date(storedToken.expires_at) < new Date()) {
       return res.status(403).json({ message: "Refresh token expirado" });
     }
+
+    // SEC-07: Revocar token actual (single-use — rotación)
+    await db.query(
+      `UPDATE refresh_tokens SET revoked = TRUE WHERE token = $1`,
+      [refreshToken],
+    );
 
     // Obtener usuario
     const userResult = await db.query(

@@ -6,13 +6,26 @@
   "scripts": {
     "start": "node index.js",
     "dev": "nodemon index.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "jest",
+    "test:api": "jest api/__tests__/api.test.js",
+    "test:security": "jest security/__tests__/security.test.js",
+    "test:integration": "jest integration/__tests__/integration.test.js --forceExit --verbose"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "testMatch": [
+      "**/api/__tests__/**/*.test.js",
+      "**/security/__tests__/**/*.test.js",
+      "**/integration/__tests__/**/*.test.js"
+    ]
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "devDependencies": {
-    "nodemon": "^3.1.11"
+    "jest": "^30.3.0",
+    "nodemon": "^3.1.11",
+    "supertest": "^7.2.2"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

@@ -46,7 +46,11 @@ export default function HomeScreen() {
             <AsphaltMap location={location} />
             <SearchBar onActivate={handleSearchActive} />
             <View style={styles.overlay}>
-                <SensorManager location={location} />
+                <SensorManager 
+                    location={location} 
+                    isDriving={false} 
+                    onInitiateDriving={() => {}} 
+                />
             </View>
             <SearchModal
                 visible={modalVisible}

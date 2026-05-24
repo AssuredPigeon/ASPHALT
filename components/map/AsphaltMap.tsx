@@ -13,10 +13,11 @@ import {
   TouchableWithoutFeedback,
   View,
 } from 'react-native';
-import MapView, { Polyline, Region } from 'react-native-maps';
+import MapView, { Polyline, Region, Marker } from 'react-native-maps';
 
 import { SoundMode, useDrivingMode } from '../../context/DrivingModeContext';
 import { useMapSettings } from '../../context/MapSettingsContext';
+import { useAppSettings } from '../../context/AppSettingsContext';
 import StreetQualityLayer, { CalleEstado } from './StreetQualityLayer';
 
 // Define la forma
@@ -28,6 +29,8 @@ export type AsphaltMapHandle = {
 interface Props {
   location:   LocationObject | null;
   isDriving?: boolean;   // Cuando conduce, los botones laterales suben para no solapar el panel
+  categoryPlaces?: any[];
+  onSelectPlace?: (lat: number, lon: number, name: string) => void;
 }
 
 // Función que devuelve arreglo con info de calles
@@ -103,7 +106,7 @@ const SOUND_CONFIG: Record<SoundMode, { icon: string; color: string }> = {
 const SOUND_CYCLE: SoundMode[] = ['narration', 'alerts', 'mute'];
 
 // Componente que recibe un prop y se controla mediante ref
-const AsphaltMap = forwardRef<AsphaltMapHandle, Props>(({ location, isDriving = false }, ref) => {
+const AsphaltMap = forwardRef<AsphaltMapHandle, Props>(({ location, isDriving = false, categoryPlaces = [], onSelectPlace }, ref) => {
   const { theme, isDark } = useTheme();
   const styles = makeStyles(theme, isDark, isDriving);
 
@@ -112,6 +115,9 @@ const AsphaltMap = forwardRef<AsphaltMapHandle, Props>(({ location, isDriving = 
 
   // Lee el estado de audio y el destino desde el contexto de conducción
   const { soundMode, setSoundMode, destination } = useDrivingMode();
+
+  // Lee la configuración global de volumen y voz
+  const { voiceVolume } = useAppSettings();
 
   const mapRef = useRef<MapView>(null); // Guarda ref y es null de momento
   const lastLocationRef = useRef<LocationObject | null>(null); // Guarda la última locación conocida y es null de momento
@@ -125,8 +131,76 @@ const AsphaltMap = forwardRef<AsphaltMapHandle, Props>(({ location, isDriving = 
   const [calles, setCalles] = useState<CalleEstado[]>([]); // Calles que se mostrarán
   const [loading, setLoading] = useState(false); // UI de carga
 
+  // Estados de alertas activas
+  const lastAlertTimeRef = useRef<number>(0);
+  const alertedAnomaliesRef = useRef<Set<number>>(new Set());
+  const [activeAlert, setActiveAlert] = useState<{ id: number; msg: string } | null>(null);
+
   // Coordenadas de la ruta calculada por OSRM — se dibuja como Polyline sobre el mapa
   const [routeCoords, setRouteCoords] = useState<{ latitude: number; longitude: number }[]>([]);
+
+  // Consultar baches cercanos en conducción para síntesis de voz y banners visuales
+  useEffect(() => {
+    if (!isDriving || !location) {
+      if (activeAlert) setActiveAlert(null);
+      return;
+    }
+
+    const checkNearbyPotholes = async () => {
+      const now = Date.now();
+      // Polling inteligente cada 5.5 segundos
+      if (now - lastAlertTimeRef.current < 5500) return;
+      lastAlertTimeRef.current = now;
+
+      try {
+        const { latitude, longitude } = location.coords;
+        const res = await api.get('/api/anomalias/nearby', {
+          params: {
+            lat: latitude,
+            lng: longitude,
+            radio: 150, // Radio de 150 metros
+          }
+        });
+
+        const nearby = res.data?.anomalias || [];
+        // Buscar un bache severo/moderado no alertado aún
+        const target = nearby.find((anom: any) => {
+          const id = anom.id_anomalia;
+          return !alertedAnomaliesRef.current.has(id);
+        });
+
+        if (target) {
+          const id = target.id_anomalia;
+          const dist = Math.round(target.distancia_metros);
+          const typeName = target.tipo_nombre || 'Bache';
+          const msg = `¡Precaución! ${typeName} ${target.severidad} a ${dist} metros.`;
+
+          alertedAnomaliesRef.current.add(id);
+          setActiveAlert({ id, msg });
+
+          // Disparar TTS por voz si no está silenciado
+          if (soundMode === 'narration' || soundMode === 'alerts') {
+            import('expo-speech').then((Speech) => {
+              Speech.stop();
+              Speech.speak(msg, {
+                language: 'es-MX',
+                volume: voiceVolume,
+              });
+            });
+          }
+
+          // Desvanecer el banner después de 4.5 segundos
+          setTimeout(() => {
+            setActiveAlert(prev => prev?.id === id ? null : prev);
+          }, 4500);
+        }
+      } catch (err) {
+        console.log('Error al consultar baches en ruta:', err);
+      }
+    };
+
+    checkNearbyPotholes();
+  }, [location, isDriving, soundMode, voiceVolume]);
 
   // Vista activa durante conducción: 'close' (3D cerca) o 'route' (todo el trayecto)
   const [driveView, setDriveView] = useState<DriveView>('close');
@@ -401,6 +475,10 @@ const AsphaltMap = forwardRef<AsphaltMapHandle, Props>(({ location, isDriving = 
         onPanDrag={handleUserPan}
         followsUserLocation={false}
         onRegionChangeComplete={handleRegionChange}
+        onPoiClick={(e) => {
+          const { coordinate, name } = e.nativeEvent;
+          onSelectPlace?.(coordinate.latitude, coordinate.longitude, name);
+        }}
       >
         <StreetQualityLayer calles={calles} visible={heatmapVisible} />
 
@@ -425,6 +503,31 @@ const AsphaltMap = forwardRef<AsphaltMapHandle, Props>(({ location, isDriving = 
             />
           </>
         )}
+
+        {/* Marcadores de búsqueda de categorías (Hoteles, Restaurantes, etc) */}
+        {!isDriving && categoryPlaces.map((place, idx) => {
+          const lat = Number(place.lat);
+          const lon = Number(place.lon);
+          if (isNaN(lat) || isNaN(lon)) return null;
+
+          let iconName: any = 'location-on';
+          if (place.category === 'Hoteles') iconName = 'hotel';
+          else if (place.category === 'Almuerzo') iconName = 'restaurant';
+          else if (place.category === 'Gasolineras') iconName = 'local-gas-station';
+          else if (place.category === 'Cafeterías') iconName = 'local-cafe';
+
+          return (
+            <Marker
+              key={place.place_id ?? `cat-${idx}`}
+              coordinate={{ latitude: lat, longitude: lon }}
+              onPress={() => onSelectPlace?.(lat, lon, place.display_name ?? place.name ?? 'Lugar')}
+            >
+              <View style={styles.categoryMarker}>
+                <MaterialIcons name={iconName} size={15} color="#fff" />
+              </View>
+            </Marker>
+          );
+        })}
       </MapView>
 
       {/* Capa transparente que cierra el menú al tocar fuera de él */}
@@ -599,6 +702,16 @@ const AsphaltMap = forwardRef<AsphaltMapHandle, Props>(({ location, isDriving = 
           <Text style={styles.badge3DText}>3D</Text>
         </View>
       )}
+
+      {/* Banner de alerta visual en tiempo real de baches en el mapa */}
+      {activeAlert && (
+        <View style={styles.alertBanner}>
+          <Ionicons name="warning" size={22} color="#fff" />
+          <Text style={styles.alertBannerText} numberOfLines={2}>
+            {activeAlert.msg}
+          </Text>
+        </View>
+      )}
     </>
   );
 });
@@ -745,6 +858,38 @@ const makeStyles = (theme: AppTheme, isDark: boolean, isDriving: boolean = false
       height:          1,
       backgroundColor: theme.colors.border,
       marginHorizontal: theme.spacing[2],
+    },
+    categoryMarker: {
+      width: 28,
+      height: 28,
+      borderRadius: 14,
+      backgroundColor: theme.colors.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1.5,
+      borderColor: '#ffffff',
+      ...theme.shadows.md,
+    },
+    alertBanner: {
+      position: 'absolute',
+      top: 60,
+      left: theme.spacing.screenH,
+      right: theme.spacing.screenH,
+      backgroundColor: '#EF4444',
+      borderRadius: theme.borderRadius.lg,
+      paddingVertical: theme.spacing[3],
+      paddingHorizontal: theme.spacing[4],
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: theme.spacing[3],
+      zIndex: 9999,
+      ...theme.shadows.lg,
+    },
+    alertBannerText: {
+      flex: 1,
+      color: '#fff',
+      fontSize: 14,
+      fontWeight: '700',
     },
   });
 };

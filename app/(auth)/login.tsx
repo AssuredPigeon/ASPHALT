@@ -26,6 +26,7 @@ export default function LoginScreen() {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
 
   const [request, response, promptAsync] = Google.useAuthRequest({
     webClientId: process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID!,
@@ -62,19 +63,20 @@ export default function LoginScreen() {
   }, [response, router]);
 
   const handleLogin = async () => {
+    setErrorMsg("");
     if (!email || !password) {
-      Alert.alert("Error", t('auth.errors.fillFields'));
+      setErrorMsg(t('auth.errors.fillFields') || "Por favor llena todos los campos");
       return;
     }
 
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(email)) {
-      Alert.alert("Error", t('auth.errors.invalidEmail'));
+      setErrorMsg(t('auth.errors.invalidEmail') || "El email no tiene formato válido");
       return;
     }
 
     if (password.length < 8) {
-      Alert.alert("Error", t('auth.errors.shortPassword'));
+      setErrorMsg(t('auth.errors.shortPassword') || "La contraseña debe tener al menos 8 caracteres");
       return;
     }
 
@@ -102,17 +104,14 @@ export default function LoginScreen() {
         }
       }
     } catch (error: any) {
-      Alert.alert(
-        "Error",
-        error?.response?.data?.message || t('auth.errors.wrongCredentials'),
-      );
+      setErrorMsg(error?.response?.data?.message || t('auth.errors.wrongCredentials'));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <View style={styles.container}>
+    <View testID="screen-login" style={styles.container}>
       <AuthBackground />
 
       <Image
@@ -129,6 +128,7 @@ export default function LoginScreen() {
         />
 
         <AuthInput
+          testID="input-email"
           icon="mail-outline"
           placeholder={t('auth.emailPlaceholder')}
           value={email}
@@ -139,6 +139,7 @@ export default function LoginScreen() {
 
         <View style={{ position: "relative" }}>
           <AuthInput
+            testID="input-password"
             icon="lock-closed-outline"
             placeholder={t('auth.passwordPlaceholder')}
             secureTextEntry={!showPassword}
@@ -177,7 +178,12 @@ export default function LoginScreen() {
           </Text>
         </Pressable>
 
+        {errorMsg ? (
+          <Text testID="login-error-message" style={styles.errorText}>{errorMsg}</Text>
+        ) : null}
+
         <AuthButton
+          testID="btn-login"
           label={loading ? t('auth.loggingIn') : t('auth.loginButton')}
           onPress={handleLogin}
         />
@@ -186,7 +192,7 @@ export default function LoginScreen() {
           <Text style={[styles.helper]}>{t('auth.forgotPassword')}</Text>
         </Pressable>
 
-        <GuestButton />
+        <GuestButton testID="btn-guest" />
 
         <SocialAuth />
 
@@ -224,5 +230,12 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: "#1E5EFF",
     textAlign: "right",
+  },
+  errorText: {
+    color: "#EF4444",
+    fontSize: 13,
+    textAlign: "center",
+    marginTop: 8,
+    marginBottom: 4,
   },
 });

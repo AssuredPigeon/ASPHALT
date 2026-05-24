@@ -1,0 +1,108 @@
+# E2E-02 [CRÍTICA] — Login: Error con credenciales incorrectas
+# Equipo: Contreras · Sandoval · Tornero — UABC 6to Semestre
+#
+# OBJETIVO:
+#   Verificar que el formulario de login muestra un mensaje de error
+#   claro cuando el usuario ingresa credenciales incorrectas.
+#   No debe revelar si el email existe o no en el sistema.
+#
+# PRECONDICIÓN:
+#   - App corriendo en emulador con Expo Go
+#   - Backend corriendo: node backend/index.js
+#
+# QUÉ VALIDA:
+#   ✓ Pantalla de login visible con campos email y contraseña
+#   ✓ Con credenciales incorrectas aparece mensaje de error inline
+#   ✓ El mensaje NO revela "email incorrecto" ni "usuario no existe"
+#   ✓ Los campos siguen visibles para reintentar (no navega a otra pantalla)
+
+appId: host.exp.exponent
+
+---
+
+# ── Paso 1: Lanzar app ───────────────────────────────────────────────────────
+- launchApp:
+    clearState: false
+
+- openLink: "exp://10.0.2.2:8081"
+
+- waitForAnimationToEnd
+
+# ── Paso 2: Si aparece pantalla de onboarding/permisos, saltar ───────────────
+- runFlow:
+    when:
+      visible:
+        id: "onboarding-permission-allow-btn"
+    commands:
+      - tapOn:
+          id: "onboarding-permission-allow-btn"
+      - waitForAnimationToEnd
+
+# ── Paso 3: Esperar a que la app cargue y mostrar login (hasta 30s) ──────────
+- extendedWaitUntil:
+    visible:
+      id: "screen-login"
+    timeout: 30000
+
+- assertVisible:
+    id: "input-email"
+
+- assertVisible:
+    id: "input-password"
+
+# ── Paso 4: Verificar que aún no hay mensaje de login en progreso ────────────
+- assertNotVisible:
+    text: "Iniciando sesión..."
+
+# ── Paso 5: Ingresar email incorrecto ────────────────────────────────────────
+- tapOn:
+    id: "input-email"
+
+- eraseText
+
+- inputText: "noexiste@falso.com"
+
+# ── Paso 6: Ingresar contraseña incorrecta ───────────────────────────────────
+- tapOn:
+    id: "input-password"
+
+- eraseText
+
+- inputText: "contraseniaequivocada123"
+
+# ── Paso 7: Presionar el botón de login ─────────────────────────────────────
+- tapOn:
+    id: "btn-login"
+
+# Ocultar teclado para que el mensaje de error sea visible a Maestro
+- hideKeyboard
+
+- waitForAnimationToEnd
+
+# ── Paso 8: Esperar a que aparezca el mensaje de error (hasta 15s) ────────────
+- extendedWaitUntil:
+    visible:
+      id: "login-error-message"
+    timeout: 30000
+
+# ── Paso 9: Verificar que aparece mensaje de error inline ────────────────────
+- assertVisible:
+    id: "login-error-message"
+
+# ── Paso 10: El mensaje NO revela información sensible ───────────────────────
+- assertNotVisible:
+    text: "email incorrecto"
+
+- assertNotVisible:
+    text: "usuario no encontrado"
+
+# ── Paso 11: Los campos siguen visibles — puede reintentar ───────────────────
+- assertVisible:
+    id: "input-email"
+
+- assertVisible:
+    id: "input-password"
+
+# ── Paso 12: No navegó fuera del login ──────────────────────────────────────
+- assertNotVisible:
+    id: "screen-map"
