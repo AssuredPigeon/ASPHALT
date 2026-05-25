@@ -1,42 +1,46 @@
+import { searchPlaces } from '@/services/geocodingService';
 import type { AppTheme } from '@/theme';
 import { useTheme } from '@/theme';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-    ActivityIndicator,
-    FlatList,
-    Keyboard,
-    Modal,
-    Pressable,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  FlatList,
+  Keyboard,
+  Modal,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 
 type SearchResult = {
   place_id?:     string;
   display_name?: string;
-  lat:           string;
-  lon:           string;
+  name?:         string;
+  lat:           string | number;
+  lon:           string | number;
 };
 
 interface Props {
-  visible:      boolean;
-  onClose:      () => void;
-  onStart:      (lat: number, lon: number, name: string) => void;
-  location?:    Location.LocationObject | null;
-  // Destino pre-cargado — viene de "Cómo llegar" en el SearchModal
-  preselected?: { lat: number; lon: number; name: string } | null;
+  visible:       boolean;
+  onClose:       () => void;
+  onStart:       (lat: number, lon: number, name: string) => void;
+  /** Iniciar modo conducción sin destino (modo libre) */
+  onStartFree?:  () => void;
+  location?:     Location.LocationObject | null;
+  preselected?:  { lat: number; lon: number; name: string } | null;
 }
 
 export default function DrivingDestinationModal({
   visible,
   onClose,
   onStart,
+  onStartFree,
   location,
   preselected,
 }: Props) {
@@ -49,55 +53,52 @@ export default function DrivingDestinationModal({
   const [loading,  setLoading]  = useState(false);
   const [selected, setSelected] = useState<{ lat: number; lon: number; name: string } | null>(null);
 
-  // Si llega un destino pre-cargado (desde "Cómo llegar"), usarlo directamente
+  const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
     if (preselected && visible) {
       setSelected(preselected);
-      // Mostrar solo el primer fragmento del nombre largo
       setQuery(preselected.name.split(',')[0]);
       setResults([]);
     }
   }, [preselected, visible]);
 
-  // Limpiar estado al cerrar
   useEffect(() => {
     if (!visible) {
+      if (debounceTimer.current) clearTimeout(debounceTimer.current);
       setQuery('');
       setResults([]);
       setSelected(null);
     }
   }, [visible]);
 
-  const searchLocation = async (text: string) => {
+  const handleChangeText = (text: string) => {
     setQuery(text);
-    setSelected(null); // Nueva búsqueda invalida la selección anterior
-
-    if (text.length < 3) { setResults([]); return; }
+    setSelected(null);
+    if (debounceTimer.current) clearTimeout(debounceTimer.current);
+    if (text.length < 2) { setResults([]); return; }
 
     setLoading(true);
-    try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(text)}&format=json&limit=6`,
-        {
-          headers: {
-            'User-Agent': 'AsphaltApp/1.0',
-            'Accept':     'application/json',
-          },
-        }
-      );
-      const data = await res.json();
-      setResults(data);
-    } catch {
-      setResults([]);
-    } finally {
-      setLoading(false);
-    }
+    debounceTimer.current = setTimeout(async () => {
+      try {
+        const data = await searchPlaces(text, {
+          limit: 8,
+          lat:   location?.coords.latitude,
+          lon:   location?.coords.longitude,
+        });
+        setResults(data as SearchResult[]);
+      } catch {
+        setResults([]);
+      } finally {
+        setLoading(false);
+      }
+    }, 700);
   };
 
   const handleSelectResult = (item: SearchResult) => {
-    const name = item.display_name ?? t('driving.defaultDestination');
+    const name = item.display_name ?? (item as any).name ?? t('driving.defaultDestination');
     setSelected({ lat: Number(item.lat), lon: Number(item.lon), name });
-    setQuery(name.split(',')[0]); // Nombre corto en el input
+    setQuery(name.split(',')[0]);
     setResults([]);
     Keyboard.dismiss();
   };
@@ -105,6 +106,10 @@ export default function DrivingDestinationModal({
   const handleStart = () => {
     if (!selected) return;
     onStart(selected.lat, selected.lon, selected.name);
+  };
+
+  const handleStartFree = () => {
+    onStartFree?.();
   };
 
   return (
@@ -116,16 +121,12 @@ export default function DrivingDestinationModal({
       onRequestClose={onClose}
       testID="modal-destination"
     >
-      {/* Fondo semitransparente — al tocarlo se cierra */}
       <Pressable style={styles.backdrop} onPress={onClose}>
-
-        {/* Tarjeta central — onPress vacío para no propagarlo al backdrop */}
         <Pressable style={styles.card} onPress={() => {}}>
 
-          {/* Título */}
           <Text style={styles.title}>{t('driving.destinationTitle')}</Text>
 
-          {/* Input de búsqueda con icono */}
+          {/* Input búsqueda */}
           <View style={[styles.inputRow, selected && styles.inputRowSelected]}>
             <Ionicons
               name={selected ? 'checkmark-circle' : 'location-outline'}
@@ -137,14 +138,18 @@ export default function DrivingDestinationModal({
               placeholder={t('driving.destinationPlaceholder')}
               placeholderTextColor={theme.colors.inputPlaceholder}
               value={query}
-              onChangeText={searchLocation}
+              onChangeText={handleChangeText}
               autoFocus={!preselected}
               selectionColor={theme.colors.primary}
             />
-            {/* Botón limpiar */}
             {query.length > 0 && (
               <Pressable
-                onPress={() => { setQuery(''); setResults([]); setSelected(null); }}
+                onPress={() => {
+                  if (debounceTimer.current) clearTimeout(debounceTimer.current);
+                  setQuery('');
+                  setResults([]);
+                  setSelected(null);
+                }}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               >
                 <Ionicons name="close-circle" size={18} color={theme.colors.textSecondary} />
@@ -152,7 +157,6 @@ export default function DrivingDestinationModal({
             )}
           </View>
 
-          {/* Cargando resultados */}
           {loading && (
             <ActivityIndicator
               size="small"
@@ -161,11 +165,11 @@ export default function DrivingDestinationModal({
             />
           )}
 
-          {/* Lista de resultados de búsqueda */}
+          {/* Resultados */}
           {results.length > 0 && (
             <FlatList
               data={results}
-              keyExtractor={(item, idx) => item.place_id ?? String(idx)}
+              keyExtractor={(item, idx) => (item as any).place_id ?? String(idx)}
               style={styles.resultsList}
               keyboardShouldPersistTaps="handled"
               renderItem={({ item }) => (
@@ -175,15 +179,22 @@ export default function DrivingDestinationModal({
                   activeOpacity={0.7}
                 >
                   <Ionicons name="location-outline" size={15} color={theme.colors.textSecondary} />
-                  <Text style={styles.resultText} numberOfLines={2}>
-                    {item.display_name}
-                  </Text>
+                  <View style={styles.resultTextBlock}>
+                    {(item as any).name && (item as any).name !== item.display_name && (
+                      <Text style={styles.resultName} numberOfLines={1}>
+                        {(item as any).name}
+                      </Text>
+                    )}
+                    <Text style={styles.resultText} numberOfLines={2}>
+                      {item.display_name}
+                    </Text>
+                  </View>
                 </TouchableOpacity>
               )}
             />
           )}
 
-          {/* Botón Comenzar */}
+          {/* Botón Comenzar con destino */}
           <TouchableOpacity
             style={[styles.startBtn, !selected && styles.startBtnDisabled]}
             onPress={handleStart}
@@ -197,6 +208,25 @@ export default function DrivingDestinationModal({
             />
             <Text style={[styles.startBtnText, !selected && styles.startBtnTextDisabled]}>
               {t('driving.startButton')}
+            </Text>
+          </TouchableOpacity>
+
+          {/* Divisor */}
+          <View style={styles.dividerRow}>
+            <View style={styles.dividerLine} />
+            <Text style={styles.dividerText}>{t('common.or') ?? 'o'}</Text>
+            <View style={styles.dividerLine} />
+          </View>
+
+          {/* Botón Conducir sin destino */}
+          <TouchableOpacity
+            style={styles.freeBtn}
+            onPress={handleStartFree}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="car-outline" size={18} color={theme.colors.primary} />
+            <Text style={styles.freeBtnText}>
+              {t('driving.startFree') ?? 'Conducir sin destino'}
             </Text>
           </TouchableOpacity>
 
@@ -239,7 +269,7 @@ const makeStyles = (theme: AppTheme) =>
       paddingVertical:   theme.spacing[2.5],
     },
     inputRowSelected: {
-      borderColor: '#4CAF50', // Verde cuando hay destino confirmado
+      borderColor: '#4CAF50',
     },
     input: {
       flex:  1,
@@ -247,7 +277,7 @@ const makeStyles = (theme: AppTheme) =>
       ...theme.typography.styles.body,
     },
     resultsList: {
-      maxHeight:    200,
+      maxHeight:    220,
       borderRadius: theme.borderRadius.md,
       borderWidth:  1,
       borderColor:  theme.colors.border,
@@ -261,11 +291,22 @@ const makeStyles = (theme: AppTheme) =>
       borderBottomWidth: 0.5,
       borderBottomColor: theme.colors.divider,
     },
+    resultTextBlock: {
+      flex: 1,
+      gap:  2,
+    },
+    resultName: {
+      ...theme.typography.styles.caption,
+      color:      theme.colors.text,
+      fontWeight: '600',
+    },
     resultText: {
       flex: 1,
       ...theme.typography.styles.caption,
-      color: theme.colors.text,
+      color: theme.colors.textSecondary,
     },
+
+    // Botón principal — con destino
     startBtn: {
       flexDirection:   'row',
       alignItems:      'center',
@@ -286,5 +327,39 @@ const makeStyles = (theme: AppTheme) =>
     },
     startBtnTextDisabled: {
       color: theme.colors.textSecondary,
+    },
+
+    // Divisor "o"
+    dividerRow: {
+      flexDirection: 'row',
+      alignItems:    'center',
+      gap:           theme.spacing[2],
+    },
+    dividerLine: {
+      flex:            1,
+      height:          1,
+      backgroundColor: theme.colors.divider,
+    },
+    dividerText: {
+      ...theme.typography.styles.caption,
+      color: theme.colors.textSecondary,
+    },
+
+    // Botón secundario — sin destino
+    freeBtn: {
+      flexDirection:     'row',
+      alignItems:        'center',
+      justifyContent:    'center',
+      gap:               theme.spacing[2],
+      borderWidth:       1.5,
+      borderColor:       theme.colors.primaryBorder,
+      borderRadius:      theme.borderRadius.full,
+      paddingVertical:   theme.spacing[3],
+      backgroundColor:   theme.colors.primaryMuted,
+    },
+    freeBtnText: {
+      ...theme.typography.styles.captionMedium,
+      color:      theme.colors.primary,
+      fontWeight: '600',
     },
   });

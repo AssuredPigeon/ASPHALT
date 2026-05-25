@@ -218,7 +218,12 @@
     "destinationPlaceholder": "Buscar destino...",
     "startButton": "Comenzar",
     "defaultDestination": "Destino",
-    "howToGet": "Cómo llegar"
+    "howToGet": "Cómo llegar",
+    "startFree": "Conducir sin destino",
+    "freeMode": "Conducción libre"
+  },
+  "common": {
+    "or": "o"
   },
   "acoustic": {
     "title":           "Acústico",

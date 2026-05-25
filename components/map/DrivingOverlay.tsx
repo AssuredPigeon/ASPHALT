@@ -1,20 +1,22 @@
+import { reverseGeocode } from '@/services/geocodingService'; // ← Mapbox + fallback Nominatim
 import type { AppTheme } from '@/theme';
 import { useTheme } from '@/theme';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Animated, {
-    useAnimatedStyle,
-    useSharedValue,
-    withTiming,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
 } from 'react-native-reanimated';
 
-/** Distancia Haversine entre dos coordenadas (metros) */
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
 function getDistanceMeters(
   lat1: number, lon1: number,
-  lat2: number, lon2: number
+  lat2: number, lon2: number,
 ): number {
   const R  = 6371000;
   const φ1 = (lat1 * Math.PI) / 180;
@@ -22,27 +24,23 @@ function getDistanceMeters(
   const Δφ = ((lat2 - lat1) * Math.PI) / 180;
   const Δλ = ((lon2 - lon1) * Math.PI) / 180;
   const a  =
-    Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
-    Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
+    Math.sin(Δφ / 2) ** 2 +
+    Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) ** 2;
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-/** Rumbo (bearing) desde punto A hacia punto B en grados 0-360 */
 function getBearing(
   lat1: number, lon1: number,
-  lat2: number, lon2: number
+  lat2: number, lon2: number,
 ): number {
   const dLon = ((lon2 - lon1) * Math.PI) / 180;
   const y    = Math.sin(dLon) * Math.cos((lat2 * Math.PI) / 180);
   const x    =
     Math.cos((lat1 * Math.PI) / 180) * Math.sin((lat2 * Math.PI) / 180) -
-    Math.sin((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.cos(dLon);
+    Math.sin((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.cos(dLon);
   return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
 }
 
-/** Formatea metros : "50 m", "1.2 km", "1.2 mi" según unidad */
 function formatDistance(meters: number, useImperial: boolean): string {
   if (useImperial) {
     const miles = meters / 1609.34;
@@ -53,13 +51,21 @@ function formatDistance(meters: number, useImperial: boolean): string {
   return `${(meters / 1000).toFixed(1)} km`;
 }
 
+// ─── Props ───────────────────────────────────────────────────────────────────
 
 interface Props {
-  destination:  { lat: number; lon: number; name: string };
+  /**
+   * Destino de navegación.
+   * Ahora es OPCIONAL: si es null/undefined el overlay entra en
+   * "modo libre" — muestra sólo la calle actual y el botón de detener.
+   */
+  destination?: { lat: number; lon: number; name: string } | null;
   location:     Location.LocationObject | null;
-  useImperial?: boolean; // TODO: conectar con AppSettingsContext cuando esté disponible
+  useImperial?: boolean;
   onStop:       () => void;
 }
+
+// ─── Componente ──────────────────────────────────────────────────────────────
 
 export default function DrivingOverlay({
   destination,
@@ -71,60 +77,74 @@ export default function DrivingOverlay({
   const styles            = makeStyles(theme, isDark);
   const { t }             = useTranslation();
 
-  // Bearing animado para suavizar la rotación de la flecha
-  const arrowRotation = useSharedValue(0);
-  const [distanceText, setDistanceText] = useState(t('driving.calculating'));
+  const arrowRotation  = useSharedValue(0);
+  const lastGeocodedRef = useRef<{ lat: number; lon: number } | null>(null);
+
+  const [distanceText, setDistanceText] = useState('');
   const [streetName,   setStreetName]   = useState('');
 
   useEffect(() => {
     if (!location) return;
 
     const { latitude: lat1, longitude: lon1 } = location.coords;
-    const { lat: lat2, lon: lon2 }             = destination;
 
-    // Calcular distancia y rumbo
-    const meters  = getDistanceMeters(lat1, lon1, lat2, lon2);
-    const bearing = getBearing(lat1, lon1, lat2, lon2);
+    // ── Con destino: calcular distancia y rumbo ──
+    if (destination) {
+      const { lat: lat2, lon: lon2 } = destination;
+      const meters  = getDistanceMeters(lat1, lon1, lat2, lon2);
+      const bearing = getBearing(lat1, lon1, lat2, lon2);
+      setDistanceText(formatDistance(meters, useImperial));
+      arrowRotation.value = withTiming(bearing, { duration: 400 });
+    } else {
+      // Modo libre: sin destino, no hay flecha ni distancia
+      setDistanceText('');
+    }
 
-    setDistanceText(formatDistance(meters, useImperial));
+    // ── Reverse geocoding para nombre de calle (con o sin destino) ──
+    reverseGeocode(lat1, lon1, lastGeocodedRef).then(result => {
+      if (result?.road) setStreetName(result.road);
+    });
+  }, [location, destination]);
 
-    // Animar la rotación de la flecha suavemente
-    arrowRotation.value = withTiming(bearing, { duration: 400 });
-
-    // Obtener nombre de calle con Nominatim reverse geocoding
-    fetch(
-      `https://nominatim.openstreetmap.org/reverse?lat=${lat1}&lon=${lon1}&format=json`,
-      {
-        headers: {
-          'User-Agent': 'AsphaltApp/1.0',
-          'Accept':     'application/json',
-        },
-      }
-    )
-      .then(r => r.json())
-      .then(data => {
-        const road = data?.address?.road ?? data?.address?.pedestrian ?? '';
-        setStreetName(road);
-      })
-      .catch(() => {});
-  }, [location]);
-
-  // Estilo animado para la rotación de la flecha
   const arrowStyle = useAnimatedStyle(() => ({
     transform: [{ rotate: `${arrowRotation.value}deg` }],
   }));
 
+  // ── Modo libre: tarjeta minimalista sin flecha ni distancia ──────────────
+  if (!destination) {
+    return (
+      <>
+        {/* Card "Conduciendo" — top-left */}
+        <View style={styles.navCard}>
+          <View style={styles.freeIconWrap}>
+            <Ionicons name="car" size={22} color="#fff" />
+          </View>
+          <View style={styles.navInfo}>
+            <Text style={styles.freeTitle}>{t('driving.freeMode')}</Text>
+            {streetName.length > 0 && (
+              <Text style={styles.streetText} numberOfLines={1}>
+                {streetName}
+              </Text>
+            )}
+          </View>
+        </View>
+
+        {/* Botón Detener — top-right */}
+        <TouchableOpacity style={styles.stopBtn} onPress={onStop} activeOpacity={0.85}>
+          <Ionicons name="stop" size={16} color="#fff" />
+          <Text style={styles.stopText}>{t('driving.stop')}</Text>
+        </TouchableOpacity>
+      </>
+    );
+  }
+
+  // ── Modo con destino: flecha animada + distancia ─────────────────────────
   return (
     <>
-      {/* Tarjeta de dirección (top-left) */}
       <View style={styles.navCard}>
-
-        {/* Flecha de dirección animada */}
         <Animated.View style={[styles.arrowContainer, arrowStyle]}>
           <Ionicons name="arrow-up" size={36} color="#fff" />
         </Animated.View>
-
-        {/* Distancia + calle */}
         <View style={styles.navInfo}>
           <Text style={styles.distanceText}>{distanceText}</Text>
           {streetName.length > 0 && (
@@ -135,12 +155,7 @@ export default function DrivingOverlay({
         </View>
       </View>
 
-      {/*  Botón Detener (top-right)  */}
-      <TouchableOpacity
-        style={styles.stopBtn}
-        onPress={onStop}
-        activeOpacity={0.85}
-      >
+      <TouchableOpacity style={styles.stopBtn} onPress={onStop} activeOpacity={0.85}>
         <Ionicons name="stop" size={16} color="#fff" />
         <Text style={styles.stopText}>{t('driving.stop')}</Text>
       </TouchableOpacity>
@@ -148,25 +163,25 @@ export default function DrivingOverlay({
   );
 }
 
+// ─── Estilos ─────────────────────────────────────────────────────────────────
 
-// Estilos
 const makeStyles = (theme: AppTheme, isDark: boolean) => {
   const navBg = isDark ? 'rgba(15,28,58,0.95)' : 'rgba(20,40,80,0.92)';
 
   return StyleSheet.create({
     navCard: {
-      position:      'absolute',
-      top:           60,
-      left:          theme.spacing.screenH,
-      flexDirection: 'row',
-      alignItems:    'center',
-      gap:           theme.spacing[3],
-      backgroundColor: navBg,
-      borderRadius:    theme.borderRadius.lg,
+      position:          'absolute',
+      top:               60,
+      left:              theme.spacing.screenH,
+      flexDirection:     'row',
+      alignItems:        'center',
+      gap:               theme.spacing[3],
+      backgroundColor:   navBg,
+      borderRadius:      theme.borderRadius.lg,
       paddingVertical:   theme.spacing[3],
       paddingHorizontal: theme.spacing[4],
-      zIndex:          theme.zIndex.sticky,
-      maxWidth:        '50%',   // Más estrecho para que haya espacio visible entre ambos botones
+      zIndex:            theme.zIndex.sticky,
+      maxWidth:          '55%',
       ...theme.shadows.xl,
     },
     arrowContainer: {
@@ -174,6 +189,15 @@ const makeStyles = (theme: AppTheme, isDark: boolean) => {
       height:         48,
       alignItems:     'center',
       justifyContent: 'center',
+    },
+    // Ícono de coche para modo libre
+    freeIconWrap: {
+      width:           44,
+      height:          44,
+      borderRadius:    22,
+      backgroundColor: 'rgba(255,255,255,0.15)',
+      alignItems:      'center',
+      justifyContent:  'center',
     },
     navInfo: {
       flex: 1,
@@ -184,14 +208,19 @@ const makeStyles = (theme: AppTheme, isDark: boolean) => {
       color:      '#fff',
       fontWeight: '700',
     },
+    freeTitle: {
+      ...theme.typography.styles.label,
+      color:      '#fff',
+      fontWeight: '600',
+    },
     streetText: {
       ...theme.typography.styles.caption,
-      color:   'rgba(255,255,255,0.7)',
+      color:    'rgba(255,255,255,0.7)',
       fontSize: 11,
     },
     stopBtn: {
       position:          'absolute',
-      top:               64,   // 4px más bajo que navCard para alineación visual clara
+      top:               64,
       right:             theme.spacing.screenH,
       flexDirection:     'row',
       alignItems:        'center',

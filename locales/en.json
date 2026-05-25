@@ -218,7 +218,12 @@
     "destinationPlaceholder": "Search destination...",
     "startButton": "Start",
     "defaultDestination": "Destination",
-    "howToGet": "Directions"
+    "howToGet": "Directions",
+    "startFree": "Drive without destination",
+    "freeMode": "Free driving"
+  },
+  "common": {
+    "or": "or"
   },
   "acoustic": {
     "title":           "Acoustic",

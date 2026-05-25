@@ -1,9 +1,10 @@
 import { useRecentSearches } from '@/hooks/useRecentSearches';
+import { searchPlaces } from '@/services/geocodingService'; // ← Mapbox + fallback Nominatim
 import type { AppTheme } from '@/theme';
 import { useTheme } from '@/theme';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import {
@@ -24,7 +25,6 @@ type Props = {
   visible:          boolean;
   onClose:          () => void;
   onSelectLocation: (lat: number, lon: number, name: string) => void;
-  // Callback para iniciar navegación desde un resultado (muestra la SelectedPlaceCard)
   onNavigateTo?:    (lat: number, lon: number, name: string) => void;
   location?:        Location.LocationObject | null;
 };
@@ -35,6 +35,14 @@ const CATEGORY_ICONS: Record<string, IoniconsName> = {
   Gasolineras: 'water-outline',
   Motel:       'bed-outline',
   Cafeterías:  'cafe-outline',
+};
+
+const CATEGORY_QUERIES: Record<string, string> = {
+  Hoteles:     'hotel',
+  Almuerzo:    'restaurant',
+  Gasolineras: 'gasolinera',
+  Motel:       'motel',
+  Cafeterías:  'cafe',
 };
 
 type SearchResult = {
@@ -61,9 +69,10 @@ export default function SearchModal({
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
 
+  const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const { recentSearches, saveSearch, removeSearch, clearAll } = useRecentSearches();
 
-  // name → texto visible (traducido), category → key interna (NO traducir, se usa en CATEGORY_ICONS y handleSelect)
   const nearbyCategories = [
     { name: t('search.categories.Hoteles'),     category: 'Hoteles',     icon: 'bed-outline'        as IoniconsName },
     { name: t('search.categories.Almuerzo'),    category: 'Almuerzo',    icon: 'restaurant-outline' as IoniconsName },
@@ -72,120 +81,78 @@ export default function SearchModal({
     { name: t('search.categories.Cafeterías'),  category: 'Cafeterías',  icon: 'cafe-outline'       as IoniconsName },
   ];
 
-  const CATEGORY_QUERIES: Record<string, string> = {
-    Hoteles:     'hotel',
-    Almuerzo:    'restaurant',
-    Gasolineras: 'fuel',
-    Motel:       'motel',
-    Cafeterías:  'cafe',
-  };
-
+  /**
+   * Búsqueda por categoría predefinida.
+   * Usa las coordenadas del usuario para mostrar resultados cercanos.
+   */
   const handlePressCategory = async (category: string, name: string) => {
+    if (debounceTimer.current) clearTimeout(debounceTimer.current);
     setQuery(name);
     setLoading(true);
 
-    const lat = location?.coords.latitude ?? 32.5149; // Fallback a Tijuana
-    const lon = location?.coords.longitude ?? -117.0382;
-    const term = CATEGORY_QUERIES[category] || category;
+    // Fallback: Tijuana si no hay ubicación
+    const userLat = location?.coords.latitude  ?? 32.5149;
+    const userLon = location?.coords.longitude ?? -117.0382;
+    const term    = CATEGORY_QUERIES[category] ?? category;
 
     try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(term)}&lat=${lat}&lon=${lon}&format=json&addressdetails=1&limit=10`,
-        {
-          headers: {
-            'User-Agent': 'AsphaltApp/1.0',
-            'Accept':     'application/json',
-          },
-        }
-      );
-
-      if (!res.ok) {
-        setResults([]);
-        return;
-      }
-
-      const data = await res.json();
-      const mapped = data.map((item: any) => ({
-        ...item,
-        category, // Inyectar categoría para el icono en la lista
-      }));
-      setResults(mapped);
-    } catch (e) {
-      console.log('Error buscando categoría:', e);
+      const data = await searchPlaces(term, {
+        limit: 10,
+        lat:   userLat,
+        lon:   userLon,
+      });
+      setResults(data.map(item => ({ ...item, category })));
+    } catch {
       setResults([]);
     } finally {
       setLoading(false);
     }
   };
 
-  const searchLocation = async (text: string) => {
+  /**
+   * Búsqueda libre con debounce de 700 ms.
+   * Incluye las coordenadas del usuario para mejorar relevancia en México.
+   */
+  const handleChangeText = (text: string) => {
     setQuery(text);
-    if (text.length < 3) { setResults([]); return; }
+    if (debounceTimer.current) clearTimeout(debounceTimer.current);
+    if (text.length < 2) { setResults([]); return; }
+
     setLoading(true);
-    try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(text)}&format=json&addressdetails=1&limit=10`,
-        {
-          headers: {
-            'User-Agent': 'AsphaltApp/1.0', // Identicar quién eres
-            'Accept':     'application/json', // Output JSON, no HTML
-          },
-        }
-      );
-
-      if (!res.ok) { // Errores: Si no va, se limpia y prosigue
-        console.warn(`Nominatim error: ${res.status}`);
+    debounceTimer.current = setTimeout(async () => {
+      try {
+        const data = await searchPlaces(text, {
+          limit: 10,
+          lat:   location?.coords.latitude,
+          lon:   location?.coords.longitude,
+        });
+        setResults(data);
+      } catch {
         setResults([]);
-        return;
+      } finally {
+        setLoading(false);
       }
-
-      const data = await res.json();
-      setResults(data);
-    } catch (e) {
-      console.log('Error buscando ubicación:', e);
-      setResults([]);
-    } finally {
-      setLoading(false);
-    }
+    }, 700);
   };
 
   const handleSelect = (item: SearchResult) => {
     const name = item.display_name ?? item.name ?? 'Ubicación';
-
-    // Guardar en recientes (solo si no es categoría de "Encuentra cerca")
     if (!item.category) {
-      saveSearch({
-        name,
-        lat: Number(item.lat),
-        lon: Number(item.lon),
-      });
+      saveSearch({ name, lat: Number(item.lat), lon: Number(item.lon) });
     }
-
     onSelectLocation(Number(item.lat), Number(item.lon), name);
     setQuery('');
     setResults([]);
     onClose();
   };
 
-  // Manejar "Cómo llegar" — cierra el modal y muestra la SelectedPlaceCard en el mapa
   const handleNavigateTo = (item: SearchResult) => {
     const name = item.display_name ?? item.name ?? 'Ubicación';
-
-    // Guardar en recientes
     if (!item.category) {
-      saveSearch({
-        name,
-        lat: Number(item.lat),
-        lon: Number(item.lon),
-      });
+      saveSearch({ name, lat: Number(item.lat), lon: Number(item.lon) });
     }
-
-    // Centrar mapa en el destino
     onSelectLocation(Number(item.lat), Number(item.lon), name);
-
-    // Notificar al padre para mostrar la SelectedPlaceCard
     onNavigateTo?.(Number(item.lat), Number(item.lon), name);
-
     setQuery('');
     setResults([]);
     onClose();
@@ -202,7 +169,7 @@ export default function SearchModal({
             <TextInput
               placeholder={t('search.placeholder')}
               value={query}
-              onChangeText={searchLocation}
+              onChangeText={handleChangeText}
               style={styles.input}
               autoFocus
               placeholderTextColor={theme.colors.inputPlaceholder}
@@ -211,6 +178,7 @@ export default function SearchModal({
             {query.length > 0 && (
               <Pressable
                 onPress={() => {
+                  if (debounceTimer.current) clearTimeout(debounceTimer.current);
                   setQuery('');
                   setResults([]);
                 }}
@@ -236,14 +204,30 @@ export default function SearchModal({
             />
           )}
 
-          {/* Lista */}
+          {/* Categorías rápidas — solo visibles cuando no hay texto */}
+          {query.length === 0 && (
+            <View style={styles.categoriesRow}>
+              {nearbyCategories.map(cat => (
+                <Pressable
+                  key={cat.category}
+                  style={({ pressed }) => [styles.categoryChip, pressed && { opacity: 0.7 }]}
+                  onPress={() => handlePressCategory(cat.category, cat.name)}
+                >
+                  <Ionicons name={cat.icon} size={14} color={theme.colors.primary} />
+                  <Text style={styles.categoryChipText}>{cat.name}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
+
+          {/* Lista de resultados / recientes */}
           <FlatList
             data={
               query.length > 0
                 ? results
                 : recentSearches.map(s => ({ name: s.name, lat: s.lat, lon: s.lon }))
             }
-            keyExtractor={(item, index) => item.place_id ?? (item.name ?? '') + index}
+            keyExtractor={(item, index) => (item as any).place_id ?? (item.name ?? '') + index}
             renderItem={({ item }) => (
               <View style={styles.resultRow}>
                 <TouchableOpacity
@@ -253,19 +237,28 @@ export default function SearchModal({
                 >
                   <View style={styles.resultIcon}>
                     <Ionicons
-                      name={item.category ? (CATEGORY_ICONS[item.category] ?? 'location-outline') : 'time-outline'}
+                      name={
+                        item.category
+                          ? (CATEGORY_ICONS[item.category] ?? 'location-outline')
+                          : 'time-outline'
+                      }
                       size={18}
                       color={theme.colors.textSecondary}
                     />
                   </View>
-                  <Text style={styles.resultText} numberOfLines={1}>
-                    {item.display_name ?? item.name ?? 'Sin nombre'}
-                  </Text>
+                  <View style={styles.resultTextBlock}>
+                    <Text style={styles.resultName} numberOfLines={1}>
+                      {(item as any).name ?? item.display_name?.split(',')[0] ?? 'Sin nombre'}
+                    </Text>
+                    {item.display_name && (item as any).name && (
+                      <Text style={styles.resultAddress} numberOfLines={1}>
+                        {item.display_name}
+                      </Text>
+                    )}
+                  </View>
                 </TouchableOpacity>
 
-                {/* Fila derecha: "Cómo llegar" (solo en resultados de búsqueda) + cerrar (solo en recientes) */}
                 <View style={styles.resultActions}>
-                  {/* Botón "Cómo llegar" — visible en resultados de búsqueda y recientes */}
                   {onNavigateTo && (
                     <TouchableOpacity
                       style={styles.navBtn}
@@ -277,7 +270,6 @@ export default function SearchModal({
                     </TouchableOpacity>
                   )}
 
-                  {/* Botón eliminar (solo visible en recientes) */}
                   {query.length === 0 && (
                     <Pressable
                       onPress={() => removeSearch(item.name ?? '')}
@@ -291,20 +283,15 @@ export default function SearchModal({
               </View>
             )}
             ListHeaderComponent={
-              query.length === 0 ? (
-                <View>
-                  {/* Header de Recientes con botón "Borrar todo" */}
-                  {recentSearches.length > 0 && (
-                    <View style={styles.sectionHeader}>
-                      <Text style={styles.sectionTitle}>{t('search.recent')}</Text>
-                      <Pressable
-                        onPress={clearAll}
-                        style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
-                      >
-                        <Text style={styles.clearAllText}>{t('search.clearAll')}</Text>
-                      </Pressable>
-                    </View>
-                  )}
+              query.length === 0 && recentSearches.length > 0 ? (
+                <View style={styles.sectionHeader}>
+                  <Text style={styles.sectionTitle}>{t('search.recent')}</Text>
+                  <Pressable
+                    onPress={clearAll}
+                    style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
+                  >
+                    <Text style={styles.clearAllText}>{t('search.clearAll')}</Text>
+                  </Pressable>
                 </View>
               ) : null
             }
@@ -364,7 +351,31 @@ const makeStyles = (theme: AppTheme) =>
       paddingVertical: theme.spacing[2.5],
     },
 
-    // Fila de resultado: texto + acciones 
+    // Chips de categorías rápidas
+    categoriesRow: {
+      flexDirection:  'row',
+      flexWrap:       'wrap',
+      gap:            theme.spacing[2],
+      marginBottom:   theme.spacing[3],
+    },
+    categoryChip: {
+      flexDirection:     'row',
+      alignItems:        'center',
+      gap:               theme.spacing[1.5],
+      backgroundColor:   theme.colors.primaryMuted,
+      borderRadius:      theme.borderRadius.full,
+      paddingVertical:   theme.spacing[1.5],
+      paddingHorizontal: theme.spacing[3],
+      borderWidth:       1,
+      borderColor:       theme.colors.primaryBorder,
+    },
+    categoryChipText: {
+      fontSize:   12,
+      fontWeight: '600',
+      color:      theme.colors.primary,
+    },
+
+    // Fila de resultado
     resultRow: {
       flexDirection:     'row',
       alignItems:        'center',
@@ -391,14 +402,21 @@ const makeStyles = (theme: AppTheme) =>
       alignItems:      'center',
       justifyContent:  'center',
       marginRight:     theme.spacing[3],
+      flexShrink:      0,
     },
-    resultText: {
+    resultTextBlock: {
       flex: 1,
-      ...theme.typography.styles.caption,
-      color: theme.colors.text,
+      gap:  2,
     },
-
-    // Botón "Cómo llegar" inline en cada resultado
+    resultName: {
+      ...theme.typography.styles.caption,
+      color:      theme.colors.text,
+      fontWeight: '500',
+    },
+    resultAddress: {
+      fontSize: 11,
+      color:    theme.colors.textSecondary,
+    },
     navBtn: {
       flexDirection:     'row',
       alignItems:        'center',
@@ -415,7 +433,6 @@ const makeStyles = (theme: AppTheme) =>
       fontWeight: '600',
       color:      theme.colors.primary,
     },
-
     sectionHeader: {
       flexDirection:  'row',
       justifyContent: 'space-between',
@@ -425,9 +442,7 @@ const makeStyles = (theme: AppTheme) =>
     },
     sectionTitle: {
       ...theme.typography.styles.overline,
-      color:        theme.colors.textSecondary,
-      marginTop:    theme.spacing.md,
-      marginBottom: theme.spacing[2.5],
+      color: theme.colors.textSecondary,
     },
     clearAllText: {
       ...theme.typography.styles.captionMedium,
@@ -439,6 +454,7 @@ const makeStyles = (theme: AppTheme) =>
       textAlign: 'center',
       marginTop: theme.spacing.lg,
     },
+    // (categoryItem mantenido por compatibilidad)
     categoryItem: {
       flexDirection:     'row',
       alignItems:        'center',

@@ -6,32 +6,30 @@ export interface DrivingDestination {
   name: string;
 }
 
-// Modo de audio durante la conducción
 export type SoundMode = 'narration' | 'alerts' | 'mute';
 
 interface DrivingModeContextType {
-  isDriving:    boolean;
-  destination:  DrivingDestination | null;
-  soundMode:    SoundMode;            // Controla el nivel de audio durante la conducción
-  setSoundMode: (m: SoundMode) => void;
-  startDriving: (dest: DrivingDestination) => void;
-  stopDriving:  () => void;
-  activeTripId: number | null;
+  isDriving:       boolean;
+  destination:     DrivingDestination | null;
+  soundMode:       SoundMode;
+  setSoundMode:    (m: SoundMode) => void;
+  /** dest es opcional — si no se pasa arranca en modo libre */
+  startDriving:    (dest?: DrivingDestination | null) => void;
+  stopDriving:     () => void;
+  activeTripId:    number | null;
   setActiveTripId: (id: number | null) => void;
 }
 
 const DrivingModeContext = createContext<DrivingModeContextType | undefined>(undefined);
 
 export const DrivingModeProvider = ({ children }: { children: React.ReactNode }) => {
-  const [isDriving,   setIsDriving]   = useState(false);
-  const [destination, setDestination] = useState<DrivingDestination | null>(null);
+  const [isDriving,    setIsDriving]    = useState(false);
+  const [destination,  setDestination]  = useState<DrivingDestination | null>(null);
   const [activeTripId, setActiveTripId] = useState<number | null>(null);
+  const [soundMode,    setSoundMode]    = useState<SoundMode>('narration');
 
-  // Por defecto narración completa — el usuario puede bajar a alertas o silencio
-  const [soundMode, setSoundMode] = useState<SoundMode>('narration');
-
-  const startDriving = (dest: DrivingDestination) => {
-    setDestination(dest);
+  const startDriving = (dest?: DrivingDestination | null) => {
+    setDestination(dest ?? null);   // null = modo libre
     setIsDriving(true);
   };
 
@@ -39,7 +37,7 @@ export const DrivingModeProvider = ({ children }: { children: React.ReactNode })
     setIsDriving(false);
     setDestination(null);
     setActiveTripId(null);
-    setSoundMode('narration'); // Resetear audio al detener
+    setSoundMode('narration');
   };
 
   return (
