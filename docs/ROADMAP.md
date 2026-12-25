@@ -1,0 +1,48 @@
+# Technical Backlog & Roadmap
+
+This roadmap tracks verified bugs/inconsistencies found during codebase audit alongside planned engineering milestones.
+
+---
+
+## 1. Immediate Stabilization & Bug Fixes (Isolated Technical PRs)
+
+- [ ] **Fix TypeScript Web Error:** Pass `isDriving={false}` and `onInitiateDriving={() => {}}` (or adapt web fallback) in `app/(tabs)/index.web.tsx`.
+- [ ] **Fix `benchmark-calles.js` Runtime Error:** Remove stray `lis` identifier on line 150 (`benchmark(); lis`).
+- [ ] **Fix Google OAuth Client Key Mismatch:** Update `app/(auth)/login.tsx` to destructure `accessToken` (matching `POST /auth/google` response) instead of `token`.
+- [ ] **Fix `GET /api/calles/viewport` Duplicate Row Risk:** Use `DISTINCT ON (ec.id_calle)` or a lateral latest-row join on `estado_calle` so recalculating street quality never returns duplicate street polylines.
+- [ ] **Unify Anomaly Consensus Rules:**
+  - Enforce distinct user counting (`COUNT(DISTINCT id_usuario)`) or unique user validation checks in `POST /api/anomalias`.
+  - Apply the `>= 3` validation confirmation promotion inside `POST /api/anomalias/bulk`.
+- [ ] **Initialize `estadisticas_usuario` Safely:** Use `ON CONFLICT (id_usuario) DO UPDATE` in `PUT /api/viajes/:id/end` (or create initial stats row at user registration).
+- [ ] **Wire Remaining UI Settings & Clean Missing Routes:**
+  - Connect `AppSettingsContext.units` (`'mi' | 'km'`) to `DrivingOverlay.tsx` and `TripInfoBar.tsx`.
+  - Resolve or remove the missing `/VehicleIconScreen` link in `SettingsScreen.tsx`.
+  - Align `VoiceScreen.tsx` TTS preview phrase language with the filtered voice list.
+  - Set `AsphaltMap.tsx` `loading` state inside `loadStreets` or remove unused indicator.
+
+---
+
+## 2. Core Functional Integrations (Pending)
+
+- [ ] **Sensor-to-Backend Telemetry Pipeline:** Connect `SensorModule` detections to an offline-capable queue that posts single events (`POST /api/anomalias`) or batches (`POST /api/anomalias/bulk`) with active `id_viaje`.
+- [ ] **Driving Mode ↔ Trips API:** Start (`POST /api/viajes`) and finalize (`PUT /api/viajes/:id/end`) trips when Driving Mode starts/stops, plus add Vehicle management UI (`/api/vehiculos`).
+- [ ] **Real-Time Proximity Voice Alerts:** Poll `GET /api/alertas/check` during Driving Mode and trigger `expo-speech` warnings respecting `DrivingModeContext.soundMode` and `AppSettingsContext.voiceVolume`, logging via `POST /api/alertas/log`.
+- [ ] **Replace Demo Arrays with Live Endpoints:** Wire `Profile.tsx`, `Badges.tsx`, `ReportsHistory.tsx`, and `TripsHistory.tsx` to `/api/gamificacion/badges`, `/api/users/contributions`, and `/api/viajes`.
+
+---
+
+## 3. Reproducibility, Testing & Infrastructure
+
+- [ ] **PostgreSQL + PostGIS Schema & Docker Compose:** Export sanitized `database/schema.sql`, provide `docker-compose.yml` (`postgis/postgis` + Express API) and `.env.example` files for zero-dependency local onboarding.
+- [ ] **Automated Test Suite & CI:** Extract `backend/app.js`, add Jest + Supertest + `jest-expo` suites (validating/integrating audited local test prototypes cleanly), add rate-limiting middleware and input validation, and enable GitHub Actions CI.
+- [ ] **Security Hardening:** Move from `ssl: { rejectUnauthorized: false }` to verified CA configuration when applicable, add `express-rate-limit` on `/auth/*`, enforce password/email validation server-side on `/auth/register`, and require OTP token verification on `/auth/reset-password`.
+- [ ] **Clean Root `package.json`:** Remove unused server dependencies (`express`, `pg`, `mysql2`, `bcryptjs`, `cors`, `dotenv`) from the Expo frontend `package.json`.
+
+---
+
+## 4. Machine Learning & Advanced Features (Long-Term)
+
+- [ ] **Accelerometer & Acoustic Feature Dataset:** Collect labeled multi-device 3-axis + gyroscope + acoustic windows across vehicle suspension types (`vehiculos.tipo_suspension`).
+- [ ] **On-Device / Edge ML Classifier:** Train and benchmark a lightweight classifier (e.g., TensorFlow Lite / ONNX) to distinguish potholes, speed bumps, expansion joints, and harsh braking.
+- [ ] **Length-Normalized Street Quality Index:** Weight street quality scores by anomaly severity, confidence, recency, and street segment length.
+- [ ] **Safe Route Scoring:** Integrate street quality penalties into route selection (`rutas`).

@@ -1,0 +1,1714 @@
+openapi: 3.0.3
+info:
+  title: Vialix (ASPHALT) REST API
+  version: 1.0.0
+  license:
+    name: Academic / Portfolio Reference
+  description: >
+    REST API for Vialix (ASPHALT) — collaborative road anomaly detection,
+    geospatial deduplication with PostGIS, street quality scoring, trip/vehicle
+    management, gamification, and proximity alerts.
+    Reflects the 42 mounted routes in backend/index.js.
+servers:
+  - url: http://localhost:3000
+    description: Local Express development server (connects to PostgreSQL + PostGIS)
+tags:
+  - name: Auth
+    description: Registration, JWT login, Google OAuth, OTP password recovery, and session lifecycle
+  - name: Users
+    description: User profile, aggregated statistics, and contribution history
+  - name: Vehicles
+    description: User vehicle management
+  - name: Trips
+    description: Trip lifecycle and per-trip statistics
+  - name: Anomalies
+    description: Individual and batch anomaly ingestion, spatial deduplication, consensus validation, and resolution
+  - name: Streets
+    description: Viewport street geometry streaming, surface lookup, quality recalculation, and ranking
+  - name: Gamification
+    description: Achievements/badges, automated badge unlocking, and leaderboard
+  - name: Alerts
+    description: Tier-based proximity alerts (200 m standard / 500 m premium) and voice alert logging
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    MessageResponse:
+      type: object
+      properties:
+        message:
+          type: string
+          example: Operación completada
+
+    ErrorResponse:
+      type: object
+      properties:
+        message:
+          type: string
+          example: Error en el servidor
+
+    UserSummary:
+      type: object
+      properties:
+        id_usuario:
+          type: integer
+          example: 1
+        email:
+          type: string
+          format: email
+          example: driver@example.com
+        nombre:
+          type: string
+          example: Demo Driver
+        username:
+          type: string
+          nullable: true
+          example: demo_driver
+        nivel:
+          type: integer
+          example: 1
+        puntos:
+          type: integer
+          example: 150
+        fecha_registro:
+          type: string
+          format: date-time
+        avatar_url:
+          type: string
+          nullable: true
+          example: https://example.supabase.co/storage/v1/object/public/avatars/1.jpg
+
+    AuthTokensResponse:
+      type: object
+      properties:
+        accessToken:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.example.signature
+        refreshToken:
+          type: string
+          example: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+        user:
+          $ref: '#/components/schemas/UserSummary'
+
+    UserStats:
+      type: object
+      properties:
+        id_usuario:
+          type: integer
+          example: 1
+        total_viajes:
+          type: integer
+          example: 12
+        total_baches:
+          type: integer
+          example: 18
+        total_evitas:
+          type: integer
+          example: 5
+        dinero_ahorrado_estimado:
+          type: number
+          format: float
+          example: 1500.0
+
+    Vehiculo:
+      type: object
+      properties:
+        id_vehiculo:
+          type: integer
+          example: 3
+        id_usuario:
+          type: integer
+          example: 1
+        marca:
+          type: string
+          example: Nissan
+        modelo:
+          type: string
+          example: Versa
+        año:
+          type: integer
+          example: 2021
+        tipo_suspension:
+          type: string
+          example: Independiente
+
+    VehiculoInput:
+      type: object
+      required: [marca, modelo, año, tipo_suspension]
+      properties:
+        marca:
+          type: string
+          example: Nissan
+        modelo:
+          type: string
+          example: Versa
+        año:
+          type: integer
+          example: 2021
+        tipo_suspension:
+          type: string
+          example: Independiente
+
+    Viaje:
+      type: object
+      properties:
+        id_viaje:
+          type: integer
+          example: 10
+        id_usuario:
+          type: integer
+          example: 1
+        id_vehiculo:
+          type: integer
+          example: 3
+        inicio_timestamp:
+          type: string
+          format: date-time
+        fin_timestamp:
+          type: string
+          format: date-time
+          nullable: true
+        distancia_km:
+          type: number
+          format: float
+          nullable: true
+          example: 12.4
+        marca:
+          type: string
+          example: Nissan
+        modelo:
+          type: string
+          example: Versa
+        baches_detectados:
+          type: integer
+          nullable: true
+          example: 4
+        baches_evitados:
+          type: integer
+          nullable: true
+          example: 1
+        alertas_emitidas:
+          type: integer
+          nullable: true
+          example: 2
+
+    Anomalia:
+      type: object
+      properties:
+        id_anomalia:
+          type: integer
+          example: 42
+        id_tipo:
+          type: integer
+          example: 1
+        id_calle:
+          type: integer
+          example: 105
+        origen:
+          type: string
+          example: sensor
+        confianza:
+          type: number
+          example: 45
+        estado:
+          type: string
+          enum: [reportado, confirmado, resuelto]
+          example: reportado
+        latitud:
+          type: number
+          format: double
+          example: 32.5312
+        longitud:
+          type: number
+          format: double
+          example: -117.0245
+        fecha_creacion:
+          type: string
+          format: date-time
+        tipo_nombre:
+          type: string
+          example: Bache
+        calle_nombre:
+          type: string
+          nullable: true
+          example: Blvd. Agua Caliente
+        validaciones:
+          type: integer
+          example: 2
+        distancia_metros:
+          type: number
+          example: 48.5
+
+    AnomaliaInput:
+      type: object
+      required: [latitud, longitud, id_tipo]
+      properties:
+        latitud:
+          type: number
+          format: double
+          example: 32.5312
+        longitud:
+          type: number
+          format: double
+          example: -117.0245
+        id_tipo:
+          type: integer
+          example: 1
+        severidad:
+          type: string
+          enum: [leve, moderado, severo]
+          example: moderado
+        id_viaje:
+          type: integer
+          example: 10
+
+    CalleViewport:
+      type: object
+      properties:
+        id_calle:
+          type: integer
+          example: 105
+        calle_nombre:
+          type: string
+          example: Blvd. Agua Caliente
+        indice_calidad:
+          type: string
+          example: "80"
+        fecha_actualizacion:
+          type: string
+          format: date-time
+        coordinates:
+          type: array
+          items:
+            type: object
+            properties:
+              lat:
+                type: number
+                example: 32.5210
+              lng:
+                type: number
+                example: -117.0185
+
+    Badge:
+      type: object
+      properties:
+        id_logro:
+          type: integer
+          example: 1
+        nombre:
+          type: string
+          example: Primer Impacto
+        descripcion:
+          type: string
+          example: Registra tu primera anomalía vial
+        puntos:
+          type: integer
+          example: 50
+        obtenido:
+          type: boolean
+          example: true
+        fecha_obtenido:
+          type: string
+          format: date-time
+          nullable: true
+
+    AlertaItem:
+      type: object
+      properties:
+        id_anomalia:
+          type: integer
+          example: 42
+        tipo:
+          type: string
+          example: Bache
+        distancia:
+          type: integer
+          example: 145
+        mensaje:
+          type: string
+          example: Bache a 145 metros
+        confianza:
+          type: number
+          example: 80
+
+paths:
+  /auth/register:
+    post:
+      operationId: postAuthRegister
+      security: []
+      tags: [Auth]
+      summary: Register a new user with email and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: driver@example.com
+                password:
+                  type: string
+                  example: ExamplePass123
+      responses:
+        '200':
+          description: User registered successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '400':
+          description: Email already registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Server error
+
+  /auth/login:
+    post:
+      operationId: postAuthLogin
+      security: []
+      tags: [Auth]
+      summary: Sign in with email and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: driver@example.com
+                password:
+                  type: string
+                  example: ExamplePass123
+      responses:
+        '200':
+          description: Authenticated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokensResponse'
+        '400':
+          description: Account registered via OAuth without local password
+        '401':
+          description: Invalid credentials
+        '500':
+          description: Server error
+
+  /auth/google:
+    post:
+      operationId: postAuthGoogle
+      security: []
+      tags: [Auth]
+      summary: Authenticate or register using a Google OAuth ID token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id_token]
+              properties:
+                id_token:
+                  type: string
+                  example: eyJhbGciOiJSUzI1NiIsImtpZCI6IjEifQ.example
+      responses:
+        '200':
+          description: Authenticated via Google
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokensResponse'
+        '401':
+          description: Invalid Google token
+
+  /auth/forgot-password:
+    post:
+      operationId: postAuthForgotPassword
+      security: []
+      tags: [Auth]
+      summary: Send a 6-digit password reset code by email
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: driver@example.com
+      responses:
+        '200':
+          description: Verification code sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '404':
+          description: Email not registered
+        '500':
+          description: Server or SMTP error
+
+  /auth/verify-code:
+    post:
+      operationId: postAuthVerifyCode
+      security: []
+      tags: [Auth]
+      summary: Verify a 6-digit password reset OTP code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: driver@example.com
+                code:
+                  type: string
+                  example: "482910"
+      responses:
+        '200':
+          description: Code is valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '400':
+          description: Invalid or expired code
+        '404':
+          description: User not found
+        '500':
+          description: Server error
+
+  /auth/reset-password:
+    post:
+      operationId: postAuthResetPassword
+      security: []
+      tags: [Auth]
+      summary: Update user password and mark reset codes as used
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: driver@example.com
+                password:
+                  type: string
+                  example: NewPassword123
+      responses:
+        '200':
+          description: Password updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '404':
+          description: User not found
+        '500':
+          description: Server error
+
+  /auth/refresh:
+    post:
+      operationId: postAuthRefresh
+      security: []
+      tags: [Auth]
+      summary: Obtain a new JWT access token from a valid refresh token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken:
+                  type: string
+                  example: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+      responses:
+        '200':
+          description: New access token issued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accessToken:
+                    type: string
+        '401':
+          description: Refresh token missing
+        '403':
+          description: Invalid or expired refresh token
+        '500':
+          description: Server error
+
+  /auth/logout:
+    post:
+      operationId: postAuthLogout
+      security: []
+      tags: [Auth]
+      summary: Revoke a refresh token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        '200':
+          description: Logout successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '400':
+          description: Refresh token missing
+        '500':
+          description: Server error
+
+  /auth/me:
+    get:
+      operationId: getAuthMe
+      tags: [Auth]
+      summary: Get current authenticated user
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Current user object
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/UserSummary'
+        '401':
+          description: Unauthorized or invalid token
+        '404':
+          description: User not found
+        '500':
+          description: Server error
+
+  /api/users/profile:
+    get:
+      operationId: getApiUsersProfile
+      tags: [Users]
+      summary: Get full profile, statistics, per-type stats, and vehicles
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Full profile payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/UserSummary'
+                  estadisticas:
+                    $ref: '#/components/schemas/UserStats'
+                  estadisticas_por_tipo:
+                    type: array
+                    items:
+                      type: object
+                  vehiculos:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Vehiculo'
+        '401':
+          description: Unauthorized
+        '404':
+          description: User not found
+        '500':
+          description: Server error
+    put:
+      operationId: putApiUsersProfile
+      tags: [Users]
+      summary: Update profile name, username, or avatar URL
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                nombre:
+                  type: string
+                  example: Demo Driver
+                username:
+                  type: string
+                  example: demo_driver
+                avatar_url:
+                  type: string
+                  example: https://example.supabase.co/storage/v1/object/public/avatars/1.jpg
+      responses:
+        '200':
+          description: Profile updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/UserSummary'
+        '400':
+          description: Username already in use
+        '401':
+          description: Unauthorized
+        '500':
+          description: Server error
+
+  /api/users/stats:
+    get:
+      operationId: getApiUsersStats
+      tags: [Users]
+      summary: Get aggregated user driving and reporting statistics
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: User statistics
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  estadisticas:
+                    $ref: '#/components/schemas/UserStats'
+                  viajes_completados:
+                    type: integer
+                    example: 10
+                  anomalias_reportadas:
+                    type: integer
+                    example: 14
+                  validaciones_hechas:
+                    type: integer
+                    example: 6
+        '401':
+          description: Unauthorized
+        '500':
+          description: Server error
+
+  /api/users/contributions:
+    get:
+      operationId: getApiUsersContributions
+      tags: [Users]
+      summary: List paginated anomaly contributions for the authenticated user
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: page
+          schema:
+            type: integer
+            default: 1
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Paginated contribution history
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  contribuciones:
+                    type: array
+                    items:
+                      type: object
+                  total:
+                    type: integer
+                  page:
+                    type: integer
+                  totalPages:
+                    type: integer
+        '401':
+          description: Unauthorized
+        '500':
+          description: Server error
+
+  /api/vehiculos:
+    post:
+      operationId: postApiVehiculos
+      tags: [Vehicles]
+      summary: Register a vehicle for the authenticated user
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VehiculoInput'
+      responses:
+        '201':
+          description: Vehicle created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  vehiculo:
+                    $ref: '#/components/schemas/Vehiculo'
+        '400':
+          description: Missing required fields
+        '401':
+          description: Unauthorized
+        '500':
+          description: Server error
+    get:
+      operationId: getApiVehiculos
+      tags: [Vehicles]
+      summary: List vehicles belonging to the authenticated user
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: List of vehicles
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  vehiculos:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Vehiculo'
+        '401':
+          description: Unauthorized
+        '500':
+          description: Server error
+
+  /api/vehiculos/{id}:
+    get:
+      operationId: getApiVehiculosId
+      tags: [Vehicles]
+      summary: Get a vehicle by ID
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Vehicle found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  vehiculo:
+                    $ref: '#/components/schemas/Vehiculo'
+        '401':
+          description: Unauthorized
+        '404':
+          description: Vehicle not found
+        '500':
+          description: Server error
+    put:
+      operationId: putApiVehiculosId
+      tags: [Vehicles]
+      summary: Update a vehicle owned by the user
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VehiculoInput'
+      responses:
+        '200':
+          description: Vehicle updated
+        '401':
+          description: Unauthorized
+        '404':
+          description: Vehicle not found
+        '500':
+          description: Server error
+    delete:
+      operationId: deleteApiVehiculosId
+      tags: [Vehicles]
+      summary: Delete a vehicle owned by the user
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Vehicle deleted
+        '401':
+          description: Unauthorized
+        '404':
+          description: Vehicle not found
+        '500':
+          description: Server error
+
+  /api/viajes:
+    post:
+      operationId: postApiViajes
+      tags: [Trips]
+      summary: Start a new trip (requires owned vehicle and no active trip)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id_vehiculo]
+              properties:
+                id_vehiculo:
+                  type: integer
+                  example: 3
+      responses:
+        '201':
+          description: Trip started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  viaje:
+                    $ref: '#/components/schemas/Viaje'
+        '400':
+          description: Missing id_vehiculo or user already has an active trip
+        '401':
+          description: Unauthorized
+        '404':
+          description: Vehicle not found
+        '500':
+          description: Server error
+    get:
+      operationId: getApiViajes
+      tags: [Trips]
+      summary: List trip history for the authenticated user
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Trip list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  viajes:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Viaje'
+        '401':
+          description: Unauthorized
+        '500':
+          description: Server error
+
+  /api/viajes/active:
+    get:
+      operationId: getApiViajesActive
+      tags: [Trips]
+      summary: Get the currently active trip (or null)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Active trip or null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  viaje:
+                    oneOf:
+                      - $ref: '#/components/schemas/Viaje'
+                      - type: object
+                        nullable: true
+                        example: null
+        '401':
+          description: Unauthorized
+        '500':
+          description: Server error
+
+  /api/viajes/{id}:
+    get:
+      operationId: getApiViajesId
+      tags: [Trips]
+      summary: Get details for a specific trip
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Trip detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  viaje:
+                    $ref: '#/components/schemas/Viaje'
+        '401':
+          description: Unauthorized
+        '404':
+          description: Trip not found
+        '500':
+          description: Server error
+
+  /api/viajes/{id}/end:
+    put:
+      operationId: putApiViajesIdEnd
+      tags: [Trips]
+      summary: End an active trip and record distance
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                distancia_km:
+                  type: number
+                  format: float
+                  example: 12.4
+      responses:
+        '200':
+          description: Trip finalized
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  viaje:
+                    $ref: '#/components/schemas/Viaje'
+        '400':
+          description: Trip already finalized
+        '401':
+          description: Unauthorized
+        '404':
+          description: Trip not found
+        '500':
+          description: Server error
+
+  /api/anomalias:
+    post:
+      operationId: postApiAnomalias
+      tags: [Anomalies]
+      summary: Create a sensor anomaly or validate an existing one within 10 meters
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnomaliaInput'
+      responses:
+        '200':
+          description: Existing anomaly within 10 m validated (+5 confidence)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  anomalia:
+                    $ref: '#/components/schemas/Anomalia'
+                  nueva:
+                    type: boolean
+                    example: false
+        '201':
+          description: New anomaly created and snapped to nearest street
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  anomalia:
+                    $ref: '#/components/schemas/Anomalia'
+                  nueva:
+                    type: boolean
+                    example: true
+        '400':
+          description: Missing latitud, longitud, or id_tipo
+        '401':
+          description: Unauthorized
+        '500':
+          description: Server error
+
+  /api/anomalias/bulk:
+    post:
+      operationId: postApiAnomaliasBulk
+      tags: [Anomalies]
+      summary: Batch-insert or validate offline detections
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [detecciones]
+              properties:
+                id_viaje:
+                  type: integer
+                  example: 10
+                detecciones:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/AnomaliaInput'
+      responses:
+        '201':
+          description: Bulk processing summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  nuevas:
+                    type: integer
+                  validadas:
+                    type: integer
+                  errores:
+                    type: integer
+                  total_procesadas:
+                    type: integer
+                  tiempo_ms:
+                    type: integer
+        '400':
+          description: Missing or empty detecciones array
+        '401':
+          description: Unauthorized
+        '500':
+          description: Server error
+
+  /api/anomalias/viewport:
+    get:
+      operationId: getApiAnomaliasViewport
+      tags: [Anomalies]
+      summary: List active anomalies inside a map bounding box (limit 200)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: lat_min
+          required: true
+          schema:
+            type: number
+        - in: query
+          name: lat_max
+          required: true
+          schema:
+            type: number
+        - in: query
+          name: lng_min
+          required: true
+          schema:
+            type: number
+        - in: query
+          name: lng_max
+          required: true
+          schema:
+            type: number
+      responses:
+        '200':
+          description: Anomalies inside viewport
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  anomalias:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Anomalia'
+        '400':
+          description: Missing bounding box parameters
+        '401':
+          description: Unauthorized
+        '500':
+          description: Server error
+
+  /api/anomalias/nearby:
+    get:
+      operationId: getApiAnomaliasNearby
+      tags: [Anomalies]
+      summary: List active anomalies within a radius (meters) ordered by distance
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: lat
+          required: true
+          schema:
+            type: number
+            example: 32.5312
+        - in: query
+          name: lng
+          required: true
+          schema:
+            type: number
+            example: -117.0245
+        - in: query
+          name: radio
+          schema:
+            type: number
+            default: 200
+      responses:
+        '200':
+          description: Nearby anomalies
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  anomalias:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Anomalia'
+        '400':
+          description: Missing lat or lng
+        '401':
+          description: Unauthorized
+        '500':
+          description: Server error
+
+  /api/anomalias/{id}:
+    get:
+      operationId: getApiAnomaliasId
+      tags: [Anomalies]
+      summary: Get anomaly detail and audit history
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Anomaly and history
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  anomalia:
+                    $ref: '#/components/schemas/Anomalia'
+                  historial:
+                    type: array
+                    items:
+                      type: object
+        '401':
+          description: Unauthorized
+        '404':
+          description: Anomaly not found
+        '500':
+          description: Server error
+
+  /api/anomalias/{id}/validate:
+    post:
+      operationId: postApiAnomaliasIdValidate
+      tags: [Anomalies]
+      summary: Validate an anomaly once per user (+5 confidence, confirms at >= 3 validations)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Validation recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  confianza:
+                    type: number
+                  validaciones:
+                    type: integer
+                  estado:
+                    type: string
+        '400':
+          description: User already validated this anomaly
+        '401':
+          description: Unauthorized
+        '404':
+          description: Anomaly not found
+        '500':
+          description: Server error
+
+  /api/anomalias/{id}/resolve:
+    post:
+      operationId: postApiAnomaliasIdResolve
+      tags: [Anomalies]
+      summary: Mark an anomaly as resolved
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Anomaly resolved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '401':
+          description: Unauthorized
+        '404':
+          description: Anomaly not found
+        '500':
+          description: Server error
+
+  /api/anomalias/report:
+    post:
+      operationId: postApiAnomaliasReport
+      tags: [Anomalies]
+      summary: Submit a manual road anomaly report (confidence 40)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [latitud, longitud, id_tipo]
+              properties:
+                latitud:
+                  type: number
+                  example: 32.5312
+                longitud:
+                  type: number
+                  example: -117.0245
+                id_tipo:
+                  type: integer
+                  example: 1
+                descripcion:
+                  type: string
+                  example: Deep pothole on right lane
+      responses:
+        '201':
+          description: Manual report created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  anomalia:
+                    $ref: '#/components/schemas/Anomalia'
+        '400':
+          description: Missing required fields
+        '401':
+          description: Unauthorized
+        '500':
+          description: Server error
+
+  /api/calles/viewport:
+    get:
+      operationId: getApiCallesViewport
+      tags: [Streets]
+      summary: Get street geometries and quality scores inside a map viewport
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: south
+          required: true
+          schema:
+            type: number
+        - in: query
+          name: north
+          required: true
+          schema:
+            type: number
+        - in: query
+          name: west
+          required: true
+          schema:
+            type: number
+        - in: query
+          name: east
+          required: true
+          schema:
+            type: number
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 500
+        - in: query
+          name: simplify
+          schema:
+            type: number
+            description: PostGIS ST_Simplify tolerance in degrees
+      responses:
+        '200':
+          description: Street polylines for heatmap rendering
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  calles:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CalleViewport'
+                  total:
+                    type: integer
+        '400':
+          description: Missing bounding box parameters
+        '401':
+          description: Unauthorized
+        '500':
+          description: Server error
+
+  /api/calles/{id}/estado:
+    get:
+      operationId: getApiCallesIdEstado
+      tags: [Streets]
+      summary: Get the latest quality score record for a street
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Latest street quality state or null
+        '401':
+          description: Unauthorized
+        '500':
+          description: Server error
+
+  /api/calles/ranking/peores:
+    get:
+      operationId: getApiCallesRankingPeores
+      tags: [Streets]
+      summary: List streets ordered from lowest to highest quality score
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Worst-condition streets ranking
+        '401':
+          description: Unauthorized
+        '500':
+          description: Server error
+
+  /api/calles/{id}/recalcular:
+    post:
+      operationId: postApiCallesIdRecalcular
+      tags: [Streets]
+      summary: Recalculate street quality score from active anomalies
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Recalculated score
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id_calle:
+                    type: integer
+                  indice_calidad:
+                    type: number
+                  anomalias_activas:
+                    type: integer
+        '401':
+          description: Unauthorized
+        '500':
+          description: Server error
+
+  /api/calles/{id}/superficie:
+    get:
+      operationId: getApiCallesIdSuperficie
+      tags: [Streets]
+      summary: Get the pavement surface type for a street
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Street surface info
+        '401':
+          description: Unauthorized
+        '404':
+          description: Street not found
+        '500':
+          description: Server error
+
+  /api/gamificacion/badges:
+    get:
+      operationId: getApiGamificacionBadges
+      tags: [Gamification]
+      summary: List all achievements and whether the current user earned them
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Badge list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  badges:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Badge'
+        '401':
+          description: Unauthorized
+        '500':
+          description: Server error
+
+  /api/gamificacion/check-badges:
+    post:
+      operationId: postApiGamificacionCheckBadges
+      tags: [Gamification]
+      summary: Evaluate achievement thresholds and award newly earned badges and points
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Badge evaluation result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  nuevos_badges:
+                    type: array
+                    items:
+                      type: string
+        '401':
+          description: Unauthorized
+        '500':
+          description: Server error
+
+  /api/gamificacion/ranking:
+    get:
+      operationId: getApiGamificacionRanking
+      tags: [Gamification]
+      summary: Get top 50 users leaderboard ordered by points
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Leaderboard
+        '401':
+          description: Unauthorized
+        '500':
+          description: Server error
+
+  /api/gamificacion/points:
+    get:
+      operationId: getApiGamificacionPoints
+      tags: [Gamification]
+      summary: Get current user's points, level, badge count, and rank position
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: User points summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  puntos:
+                    type: integer
+                  nivel:
+                    type: integer
+                  total_badges:
+                    type: integer
+                  posicion_ranking:
+                    type: integer
+        '401':
+          description: Unauthorized
+        '500':
+          description: Server error
+
+  /api/alertas/check:
+    get:
+      operationId: getApiAlertasCheck
+      tags: [Alerts]
+      summary: Check confirmed nearby anomalies (200 m standard, 500 m for nivel >= 2)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: lat
+          required: true
+          schema:
+            type: number
+        - in: query
+          name: lng
+          required: true
+          schema:
+            type: number
+      responses:
+        '200':
+          description: Proximity alerts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  alertas:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AlertaItem'
+                  radio_metros:
+                    type: integer
+                    example: 200
+                  isPremium:
+                    type: boolean
+                    example: false
+        '400':
+          description: Missing lat or lng
+        '401':
+          description: Unauthorized
+        '404':
+          description: User not found (premiumMiddleware)
+        '500':
+          description: Server error
+
+  /api/alertas/log:
+    post:
+      operationId: postApiAlertasLog
+      tags: [Alerts]
+      summary: Log an emitted voice alert
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id_anomalia, mensaje, distancia_metros]
+              properties:
+                id_anomalia:
+                  type: integer
+                  example: 42
+                mensaje:
+                  type: string
+                  example: Bache a 145 metros
+                distancia_metros:
+                  type: integer
+                  example: 145
+      responses:
+        '201':
+          description: Alert logged
+        '400':
+          description: Missing required fields
+        '401':
+          description: Unauthorized
+        '404':
+          description: User not found (premiumMiddleware)
+        '500':
+          description: Server error
