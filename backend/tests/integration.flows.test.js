@@ -269,32 +269,39 @@ describe('Integration Flows (Mocked PostgreSQL, Real Express + Supertest)', () =
           code: params[1],
           expires_at: params[2],
           used: false,
-          created_at: new Date().toISOString(),
+          // Simulate sub-millisecond PostgreSQL microsecond timestamp precision
+          created_at: `2026-12-25T04:00:0${state.passwordResets.length}.123456Z`,
           reset_jti: null,
           reset_token_expires_at: null,
         });
         return { rows: [] };
       }
-      if (/FROM password_resets/i.test(sql) && /FOR UPDATE/i.test(sql)) {
+      if (/WITH target AS[\s\S]*UPDATE password_resets pr/i.test(sql)) {
+        const [uid, code, jti, maxTtlSeconds] = params;
         const matches = state.passwordResets.filter(
-          (r) => r.id_usuario === params[0] && r.code === params[1] && !r.used
+          (r) => r.id_usuario === uid && r.code === code && !r.used
         );
-        return { rows: matches.length ? [{ ...matches[matches.length - 1] }] : [] };
-      }
-      if (/UPDATE password_resets\s+SET reset_jti = \$1/i.test(sql)) {
-        const [jti, tokExp, uid, code, createdAt] = params;
-        const row = state.passwordResets.find(
-          (r) =>
-            r.id_usuario === uid &&
-            r.code === code &&
-            !r.used &&
-            new Date(r.expires_at).getTime() > Date.now() &&
-            (!createdAt || r.created_at === createdAt)
-        );
-        if (!row) return { rows: [] };
-        row.reset_jti = jti;
-        row.reset_token_expires_at = tokExp;
-        return { rows: [{ id_usuario: row.id_usuario }] };
+        if (matches.length === 0) return { rows: [] };
+        const row = matches[matches.length - 1];
+        const remainingSeconds = Math.floor((new Date(row.expires_at).getTime() - Date.now()) / 1000);
+        const validOtp = remainingSeconds > 0;
+        if (validOtp) {
+          const cappedMs = Math.min(
+            new Date(row.expires_at).getTime(),
+            Date.now() + maxTtlSeconds * 1000
+          );
+          row.reset_jti = jti;
+          row.reset_token_expires_at = new Date(cappedMs);
+        }
+        return {
+          rows: [
+            {
+              valid_otp: validOtp,
+              remaining_seconds: remainingSeconds,
+              otp_expires_at: row.expires_at,
+            },
+          ],
+        };
       }
       if (/UPDATE password_resets[\s\S]*reset_jti = \$2/i.test(sql)) {
         const [uid, jti] = params;

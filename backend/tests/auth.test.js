@@ -396,17 +396,15 @@ describe('Password Recovery Flow (/forgot-password, /verify-code, /reset-passwor
     expect(mockClient.release).toHaveBeenCalledTimes(1);
   });
 
-  test('POST /auth/verify-code binds reset_jti persistently, caps TTL to remaining OTP expiry, and rejects expired OTP', async () => {
-    const createdAt = new Date(Date.now() - 13 * 60 * 1000).toISOString();
+  test('POST /auth/verify-code binds reset_jti via single PostgreSQL CTE without JS created_at comparison, caps TTL, and rejects expired OTP', async () => {
     const nearExpiry = new Date(Date.now() + 120 * 1000).toISOString(); // 2 min remaining < 10 min max
 
     db.query.mockResolvedValueOnce({ rows: [{ id_usuario: 9 }] });
     mockClient.query
       .mockResolvedValueOnce({}) // BEGIN
       .mockResolvedValueOnce({
-        rows: [{ id_usuario: 9, code: '123456', expires_at: nearExpiry, created_at: createdAt }],
-      })
-      .mockResolvedValueOnce({ rows: [{ id_usuario: 9 }] }) // UPDATE password_resets SET reset_jti = $1 ... RETURNING
+        rows: [{ valid_otp: true, remaining_seconds: 120, otp_expires_at: nearExpiry }],
+      }) // WITH target AS (...) UPDATE password_resets pr ... RETURNING
       .mockResolvedValueOnce({}); // COMMIT
 
     const okRes = await request(app)
@@ -421,11 +419,10 @@ describe('Password Recovery Flow (/forgot-password, /verify-code, /reset-passwor
     expect(decoded.email).toBeUndefined();
     expect(decoded.exp - decoded.iat).toBeLessThanOrEqual(120);
 
-    const bindCall = mockClient.query.mock.calls[2];
-    expect(bindCall[0]).toMatch(/SET reset_jti = \$1/i);
-    expect(bindCall[1][0]).toBe(decoded.jti);
-    expect(new Date(bindCall[1][1]).getTime()).toBeLessThanOrEqual(new Date(nearExpiry).getTime());
-    expect(bindCall[1][4]).toBe(createdAt);
+    const cteCall = mockClient.query.mock.calls[1];
+    expect(cteCall[0]).toMatch(/WITH target AS[\s\S]*FOR UPDATE[\s\S]*UPDATE password_resets pr[\s\S]*WHERE pr\.ctid = target\.ctid/i);
+    expect(cteCall[0]).not.toMatch(/created_at = \$/i);
+    expect(cteCall[1]).toEqual([9, '123456', decoded.jti, 600]);
     expect(mockClient.release).toHaveBeenCalledTimes(1);
 
     mockClient.query.mockReset();
@@ -434,7 +431,7 @@ describe('Password Recovery Flow (/forgot-password, /verify-code, /reset-passwor
     mockClient.query
       .mockResolvedValueOnce({}) // BEGIN
       .mockResolvedValueOnce({
-        rows: [{ id_usuario: 9, code: '123456', expires_at: new Date(Date.now() - 60000).toISOString() }],
+        rows: [{ valid_otp: false, remaining_seconds: -60, otp_expires_at: new Date(Date.now() - 60000).toISOString() }],
       })
       .mockResolvedValueOnce({}); // ROLLBACK
 
@@ -669,7 +666,7 @@ describe('Refresh Rotation, Logout & /auth/me', () => {
     mockClient.query.mockReset();
     mockClient.release.mockReset();
 
-    // /auth/verify-code validation 400, user not found (404), invalid code (400), failed bind (400), DB 500
+    // /auth/verify-code validation 400, user not found (404), invalid code (400), expired OTP without valid_otp/remaining_seconds fallback, DB 500
     expect((await request(app).post('/auth/verify-code').send({ email: 'driver@example.com' })).status).toBe(400);
 
     db.query.mockResolvedValueOnce({ rows: [] });
@@ -678,7 +675,7 @@ describe('Refresh Rotation, Logout & /auth/me', () => {
     db.query.mockResolvedValueOnce({ rows: [{ id_usuario: 9 }] });
     mockClient.query
       .mockResolvedValueOnce({}) // BEGIN
-      .mockResolvedValueOnce({ rows: [] }) // SELECT returns no OTP
+      .mockResolvedValueOnce({ rows: [] }) // CTE finds no matching unused OTP
       .mockResolvedValueOnce({}); // ROLLBACK
     expect((await request(app).post('/auth/verify-code').send({ email: 'driver@example.com', code: '000000' })).status).toBe(400);
 
@@ -686,9 +683,8 @@ describe('Refresh Rotation, Logout & /auth/me', () => {
     mockClient.query
       .mockResolvedValueOnce({}) // BEGIN
       .mockResolvedValueOnce({
-        rows: [{ id_usuario: 9, code: '111111', expires_at: new Date(Date.now() + 60000).toISOString() }],
+        rows: [{ otp_expires_at: new Date(Date.now() - 5000).toISOString() }],
       })
-      .mockResolvedValueOnce({ rows: [] }) // bind update conflicted -> 0 rows
       .mockResolvedValueOnce({}); // ROLLBACK
     expect((await request(app).post('/auth/verify-code').send({ email: 'driver@example.com', code: '111111' })).status).toBe(400);
 
