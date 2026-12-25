@@ -33,9 +33,10 @@ This roadmap tracks verified bugs/inconsistencies found during codebase audit al
 
 ## 3. Reproducibility, Testing & Infrastructure
 
-- [ ] **PostgreSQL + PostGIS Schema & Docker Compose:** Export sanitized `database/schema.sql`, provide `docker-compose.yml` (`postgis/postgis` + Express API) and `.env.example` files for zero-dependency local onboarding.
-- [ ] **Automated Test Suite & CI:** Extract `backend/app.js`, add Jest + Supertest + `jest-expo` suites (validating/integrating audited local test prototypes cleanly), add rate-limiting middleware and input validation, and enable GitHub Actions CI.
-- [ ] **Security Hardening:** Move from `ssl: { rejectUnauthorized: false }` to verified CA configuration when applicable, add `express-rate-limit` on `/auth/*`, enforce password/email validation server-side on `/auth/register`, and require OTP token verification on `/auth/reset-password`.
+- [x] **Backend Express Decoupling & Automated Test Suite:** Extracted `backend/app.js` from server startup and added isolated Jest + Supertest suites across all 8 mounted REST modules (`9` suites, `87` tests with mocked PostgreSQL and external services; see [TESTING.md](TESTING.md)).
+- [ ] **PostgreSQL + PostGIS Schema & Docker Compose:** Export sanitized `database/schema.sql`, provide `docker-compose.yml` (`postgis/postgis` + Express API) and `.env.example` files for zero-dependency local onboarding and live PostGIS integration testing.
+- [ ] **Frontend Tests & GitHub Actions CI:** Add `jest-expo` + Testing Library suites for mobile components/sensors and configure `.github/workflows/ci.yml` (backend tests, TypeScript/ESLint checks, and OpenAPI lint).
+- [ ] **Security Hardening:** Move from `ssl: { rejectUnauthorized: false }` to verified CA configuration when applicable, add `express-rate-limit` on `/auth/*`, enforce password/email validation server-side on `/auth/register`, rotate refresh tokens on `/auth/refresh`, and require OTP/token verification on `/auth/reset-password`.
 - [ ] **Clean Root `package.json`:** Remove unused server dependencies (`express`, `pg`, `mysql2`, `bcryptjs`, `cors`, `dotenv`) from the Expo frontend `package.json`.
 
 ---
