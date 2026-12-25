@@ -134,7 +134,9 @@ router.get("/stats", async (req, res) => {
 router.get("/contributions", async (req, res) => {
     const id_usuario = req.user.id_usuario;
     const { page = 1, limit = 20 } = req.query;
-    const offset = (page - 1) * limit;
+    const parsedPage = Math.max(1, parseInt(page, 10) || 1);
+    const parsedLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
+    const offset = (parsedPage - 1) * parsedLimit;
 
     try {
         const result = await db.query(
@@ -145,7 +147,7 @@ router.get("/contributions", async (req, res) => {
        WHERE h.id_usuario = $1
        ORDER BY h.fecha DESC
        LIMIT $2 OFFSET $3`,
-            [id_usuario, limit, offset]
+            [id_usuario, parsedLimit, offset]
         );
 
         const countResult = await db.query(
@@ -153,11 +155,13 @@ router.get("/contributions", async (req, res) => {
             [id_usuario]
         );
 
+        const total = parseInt(countResult.rows[0].total, 10) || 0;
+
         res.json({
             contribuciones: result.rows,
-            total: parseInt(countResult.rows[0].total),
-            page: parseInt(page),
-            totalPages: Math.ceil(countResult.rows[0].total / limit),
+            total,
+            page: parsedPage,
+            totalPages: Math.ceil(total / parsedLimit),
         });
     } catch (error) {
         console.error(error);

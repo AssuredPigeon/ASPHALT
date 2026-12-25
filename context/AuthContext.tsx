@@ -1,4 +1,5 @@
 import api from "@/services/api";
+import { isDefinitiveAuthError } from "@/services/authRefreshCoordinator";
 import { getRefreshToken, getToken, removeToken, saveToken } from "@/utils/authStorage";
 import React, { createContext, useContext, useEffect, useState } from "react";
 
@@ -47,7 +48,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       setUser(res.data.user);
     } catch (error: any) {
       console.log("CHECK USER - error:", error?.response?.status, error?.message);
-      await removeToken();
+      if (isDefinitiveAuthError(error)) {
+        await removeToken();
+      }
       setUser(null);
     } finally {
       console.log("CHECK USER - loading → false");
@@ -63,18 +66,17 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   };
 
   const logout = async () => {
-    try {
-      const refreshToken = await getRefreshToken();
+    const refreshToken = await getRefreshToken();
+    await removeToken();
+    setUser(null);
 
+    try {
       if (refreshToken) {
         await api.post("/auth/logout", { refreshToken });
       }
     } catch (error) {
       console.log("Error cerrando sesión:", error);
     }
-
-    await removeToken();
-    setUser(null);
   };
 
   const refreshUser = async () => {

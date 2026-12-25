@@ -92,7 +92,7 @@ export default function EditProfileScreen() {
       await refreshUser();
       Alert.alert('✅', t('editProfile.saved') || 'Cambios guardados');
       router.back();
-    } catch (e) {
+    } catch {
       Alert.alert('Error', t('editProfile.saveError') || 'Error');
     } finally {
       setSaving(false);

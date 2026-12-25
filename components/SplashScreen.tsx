@@ -1,18 +1,13 @@
 import React, { useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Animated,
-  Dimensions,
+  Image,
+  ImageBackground,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-{/* ref para valores persistentes */}
-
-import { useTranslation } from 'react-i18next';
-import { Image, ImageBackground } from 'react-native';
-
-{/* Toma las dimensiones de la pantalla */}
-const { width, height } = Dimensions.get('window');
 
 {/* Permite q el layout decida q hacer cuando termina */}
 type SplashScreenProps = {

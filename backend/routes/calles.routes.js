@@ -10,7 +10,21 @@ router.use(authMiddleware);
 router.get("/viewport", async (req, res) => {
     const { south, north, west, east, limit = 500, simplify } = req.query;
 
-    if (!south || !north || !west || !east) {
+    const southNum = Number(south);
+    const northNum = Number(north);
+    const westNum = Number(west);
+    const eastNum = Number(east);
+
+    if (
+        south === undefined || south === "" ||
+        north === undefined || north === "" ||
+        west === undefined || west === "" ||
+        east === undefined || east === "" ||
+        !Number.isFinite(southNum) ||
+        !Number.isFinite(northNum) ||
+        !Number.isFinite(westNum) ||
+        !Number.isFinite(eastNum)
+    ) {
         return res.status(400).json({
             message: "Se requieren south, north, west, east"
         });
@@ -18,7 +32,11 @@ router.get("/viewport", async (req, res) => {
 
     // Nivel de simplificación basado en el zoom
     // simplify alto = zoom lejano, simplify bajo = zoom cercano
-    const tolerance = parseFloat(simplify) || 0;
+    const rawTolerance = simplify !== undefined && simplify !== "" ? Number(simplify) : 0;
+    const tolerance = Number.isFinite(rawTolerance) && rawTolerance > 0
+        ? Math.min(rawTolerance, 0.1)
+        : 0;
+    const parsedLimit = Math.min(1000, Math.max(1, parseInt(limit, 10) || 500));
 
     try {
         const geomExpr = tolerance > 0
@@ -33,10 +51,16 @@ router.get("/viewport", async (req, res) => {
                 COALESCE(ec.fecha_actualizacion, NOW()) AS fecha_actualizacion,
                 ${geomExpr} AS geojson
              FROM calles c
-             LEFT JOIN estado_calle ec ON c.id_calle = ec.id_calle
+             LEFT JOIN LATERAL (
+               SELECT ec.indice_calidad, ec.fecha_actualizacion
+               FROM estado_calle ec
+               WHERE ec.id_calle = c.id_calle
+               ORDER BY ec.fecha_actualizacion DESC
+               LIMIT 1
+             ) ec ON TRUE
              WHERE c.geometria && ST_MakeEnvelope($1, $2, $3, $4, 4326)
              LIMIT $5`,
-            [west, south, east, north, parseInt(limit)]
+            [westNum, southNum, eastNum, northNum, parsedLimit]
         );
 
         const calles = result.rows
@@ -88,6 +112,7 @@ router.get("/:id/estado", async (req, res) => {
 /* LISTAR CALLES CON PEOR ESTADO */
 router.get("/ranking/peores", async (req, res) => {
     const { limit = 20 } = req.query;
+    const parsedLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
 
     try {
         const result = await db.query(
@@ -102,7 +127,7 @@ router.get("/ranking/peores", async (req, res) => {
         // Ordenar por índice de calidad (menor = peor)
         const sorted = result.rows.sort((a, b) => a.indice_calidad - b.indice_calidad);
 
-        res.json({ calles: sorted.slice(0, parseInt(limit)) });
+        res.json({ calles: sorted.slice(0, parsedLimit) });
     } catch (error) {
         console.error(error);
         res.status(500).json({ message: "Error al obtener ranking de calles" });

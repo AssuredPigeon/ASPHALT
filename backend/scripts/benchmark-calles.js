@@ -147,4 +147,4 @@ async function benchmark() {
     }
 }
 
-benchmark(); lis
+benchmark();

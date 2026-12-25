@@ -8,38 +8,44 @@ router.use(authMiddleware);
 
 /* INICIAR VIAJE */
 router.post("/", async (req, res) => {
-    const { id_vehiculo } = req.body;
+    const { id_vehiculo } = req.body || {};
     const id_usuario = req.user.id_usuario;
 
     if (!id_vehiculo) {
         return res.status(400).json({ message: "id_vehiculo es obligatorio" });
     }
 
+    let client;
     try {
+        client = await db.connect();
+        await client.query("BEGIN");
+
         // Verificar que el vehículo pertenece al usuario
-        const vehiculo = await db.query(
+        const vehiculo = await client.query(
             "SELECT * FROM vehiculos WHERE id_vehiculo = $1 AND id_usuario = $2",
             [id_vehiculo, id_usuario]
         );
 
         if (vehiculo.rows.length === 0) {
+            await client.query("ROLLBACK");
             return res.status(404).json({ message: "Vehículo no encontrado" });
         }
 
-        // Verificar que no tenga un viaje activo (sin fin_timestamp)
-        const viajeActivo = await db.query(
-            "SELECT * FROM viajes WHERE id_usuario = $1 AND fin_timestamp IS NULL",
+        // Bloquear y verificar que no tenga un viaje activo (sin fin_timestamp)
+        const viajeActivo = await client.query(
+            "SELECT * FROM viajes WHERE id_usuario = $1 AND fin_timestamp IS NULL FOR UPDATE",
             [id_usuario]
         );
 
         if (viajeActivo.rows.length > 0) {
+            await client.query("ROLLBACK");
             return res.status(400).json({
                 message: "Ya tienes un viaje activo",
                 viaje: viajeActivo.rows[0],
             });
         }
 
-        const result = await db.query(
+        const result = await client.query(
             `INSERT INTO viajes (id_usuario, id_vehiculo)
        VALUES ($1, $2)
        RETURNING *`,
@@ -47,59 +53,97 @@ router.post("/", async (req, res) => {
         );
 
         // Crear registro de estadísticas del viaje
-        await db.query(
+        await client.query(
             `INSERT INTO estadisticas_viaje (id_viaje)
        VALUES ($1)`,
             [result.rows[0].id_viaje]
         );
 
-        res.status(201).json({ viaje: result.rows[0] });
+        await client.query("COMMIT");
+        return res.status(201).json({ viaje: result.rows[0] });
     } catch (error) {
+        if (client) {
+            try {
+                await client.query("ROLLBACK");
+            } catch (_) {}
+        }
         console.error(error);
-        res.status(500).json({ message: "Error al iniciar viaje" });
+        return res.status(500).json({ message: "Error al iniciar viaje" });
+    } finally {
+        if (client) {
+            client.release();
+        }
     }
 });
 
 /* TERMINAR VIAJE */
 router.put("/:id/end", async (req, res) => {
     const { id } = req.params;
-    const { distancia_km } = req.body;
+    const { distancia_km } = req.body || {};
     const id_usuario = req.user.id_usuario;
 
+    const hasDistance = distancia_km !== undefined && distancia_km !== null && distancia_km !== "";
+    const parsedDistancia = hasDistance ? Number(distancia_km) : 0;
+    if (typeof distancia_km === "boolean" || !Number.isFinite(parsedDistancia) || parsedDistancia < 0) {
+        return res.status(400).json({ message: "distancia_km debe ser un número mayor o igual a 0" });
+    }
+
+    let client;
     try {
-        const viaje = await db.query(
-            "SELECT * FROM viajes WHERE id_viaje = $1 AND id_usuario = $2",
+        client = await db.connect();
+        await client.query("BEGIN");
+
+        const viaje = await client.query(
+            "SELECT * FROM viajes WHERE id_viaje = $1 AND id_usuario = $2 FOR UPDATE",
             [id, id_usuario]
         );
 
         if (viaje.rows.length === 0) {
+            await client.query("ROLLBACK");
             return res.status(404).json({ message: "Viaje no encontrado" });
         }
 
         if (viaje.rows[0].fin_timestamp) {
+            await client.query("ROLLBACK");
             return res.status(400).json({ message: "Este viaje ya fue finalizado" });
         }
 
-        const result = await db.query(
+        const result = await client.query(
             `UPDATE viajes
        SET fin_timestamp = CURRENT_TIMESTAMP, distancia_km = $1
-       WHERE id_viaje = $2 AND id_usuario = $3
+       WHERE id_viaje = $2 AND id_usuario = $3 AND fin_timestamp IS NULL
        RETURNING *`,
-            [distancia_km || 0, id, id_usuario]
+            [parsedDistancia, id, id_usuario]
         );
 
-        // Actualizar estadísticas del usuario (total_viajes)
-        await db.query(
-            `UPDATE estadisticas_usuario
-       SET total_viajes = total_viajes + 1
-       WHERE id_usuario = $1`,
+        if (result.rows.length === 0) {
+            await client.query("ROLLBACK");
+            return res.status(400).json({ message: "Este viaje ya fue finalizado" });
+        }
+
+        // Inicializar o incrementar estadísticas del usuario de forma segura
+        await client.query(
+            `INSERT INTO estadisticas_usuario (id_usuario, total_viajes)
+       VALUES ($1, 1)
+       ON CONFLICT (id_usuario) DO UPDATE
+       SET total_viajes = estadisticas_usuario.total_viajes + 1`,
             [id_usuario]
         );
 
-        res.json({ viaje: result.rows[0] });
+        await client.query("COMMIT");
+        return res.json({ viaje: result.rows[0] });
     } catch (error) {
+        if (client) {
+            try {
+                await client.query("ROLLBACK");
+            } catch (_) {}
+        }
         console.error(error);
-        res.status(500).json({ message: "Error al finalizar viaje" });
+        return res.status(500).json({ message: "Error al finalizar viaje" });
+    } finally {
+        if (client) {
+            client.release();
+        }
     }
 });
 
