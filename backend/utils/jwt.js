@@ -34,19 +34,29 @@ function generateRefreshToken() {
 }
 
 /**
- * Generates a short-lived (10m max) single-purpose password reset authorization token.
+ * Generates a short-lived (capped at 10m = 600s max) single-purpose password reset authorization token.
  * Contains no OTP code and no personal email; only subject ID, unique jti, and purpose.
  */
-function generatePasswordResetToken(userId) {
+function generatePasswordResetToken(userId, options = {}) {
+  const rawTtl =
+    typeof options.expiresInSeconds === 'number' && Number.isFinite(options.expiresInSeconds)
+      ? Math.floor(options.expiresInSeconds)
+      : 600;
+  const expiresInSeconds = Math.max(1, Math.min(600, rawTtl));
+  const jti =
+    typeof options.jti === 'string' && options.jti.trim().length > 0
+      ? options.jti.trim()
+      : crypto.randomUUID();
+
   return jwt.sign(
     {
       sub: String(userId),
-      jti: crypto.randomUUID(),
+      jti,
       purpose: 'password_reset',
     },
     getPasswordResetSecret(),
     {
-      expiresIn: '10m',
+      expiresIn: expiresInSeconds,
     }
   );
 }

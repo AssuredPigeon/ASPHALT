@@ -273,24 +273,34 @@ router.post("/forgot-password", recoveryRateLimiter, async (req, res) => {
 
     const user = result.rows[0];
 
-    // Invalidar códigos previos sin utilizar
-    await db.query(
-      "UPDATE password_resets SET used = TRUE WHERE id_usuario = $1 AND used = FALSE",
-      [user.id_usuario],
-    );
-
     // Generar código criptográficamente seguro de 6 dígitos
     const code = crypto.randomInt(100000, 1000000).toString();
-
-    // Guardar código en la tabla password_resets
     const expires = new Date(Date.now() + 15 * 60 * 1000); // 15 minutos
-    await db.query(
-      `INSERT INTO password_resets (id_usuario, code, expires_at)
-       VALUES ($1, $2, $3)`,
-      [user.id_usuario, code, expires],
-    );
 
-    // Enviar código por correo
+    // Invalidar solicitudes previas e insertar el nuevo código atómicamente
+    const clientDb = await db.connect();
+    try {
+      await clientDb.query("BEGIN");
+      await clientDb.query(
+        "UPDATE password_resets SET used = TRUE WHERE id_usuario = $1 AND used = FALSE",
+        [user.id_usuario],
+      );
+      await clientDb.query(
+        `INSERT INTO password_resets (id_usuario, code, expires_at)
+         VALUES ($1, $2, $3)`,
+        [user.id_usuario, code, expires],
+      );
+      await clientDb.query("COMMIT");
+    } catch (txError) {
+      try {
+        await clientDb.query("ROLLBACK");
+      } catch (_) {}
+      throw txError;
+    } finally {
+      clientDb.release();
+    }
+
+    // Enviar código por correo fuera de la transacción de base de datos
     const transporter = nodemailer.createTransport({
       service: "gmail",
       auth: {
@@ -322,6 +332,7 @@ router.post("/verify-code", recoveryRateLimiter, async (req, res) => {
     return res.status(400).json({ message: "Correo y código requeridos" });
   }
 
+  let clientDb;
   try {
     const userResult = await db.query(
       "SELECT id_usuario FROM usuarios WHERE LOWER(email) = $1",
@@ -334,32 +345,83 @@ router.post("/verify-code", recoveryRateLimiter, async (req, res) => {
 
     const user = userResult.rows[0];
 
-    const result = await db.query(
-      `SELECT * FROM password_resets
+    clientDb = await db.connect();
+    await clientDb.query("BEGIN");
+
+    const result = await clientDb.query(
+      `SELECT id_usuario, code, expires_at, created_at FROM password_resets
        WHERE id_usuario = $1
        AND code = $2
        AND used = FALSE
        ORDER BY created_at DESC
-       LIMIT 1`,
+       LIMIT 1
+       FOR UPDATE`,
       [user.id_usuario, code.trim()],
     );
 
     if (result.rows.length === 0) {
+      await clientDb.query("ROLLBACK");
       return res.status(400).json({ message: "Código inválido" });
     }
 
     const reset = result.rows[0];
+    const otpExpiresMs = new Date(reset.expires_at).getTime();
+    const remainingSeconds = Math.floor((otpExpiresMs - Date.now()) / 1000);
 
-    if (new Date(reset.expires_at) < new Date()) {
+    if (!Number.isFinite(remainingSeconds) || remainingSeconds <= 0) {
+      await clientDb.query("ROLLBACK");
       return res.status(400).json({ message: "Código expirado" });
     }
 
-    const resetToken = generatePasswordResetToken(user.id_usuario);
+    const ttlSeconds = Math.min(600, remainingSeconds);
+    const resetJti = crypto.randomUUID();
+    const resetTokenExpiresAt = new Date(
+      Math.min(otpExpiresMs, Date.now() + ttlSeconds * 1000),
+    );
 
+    const bindResult = await clientDb.query(
+      `UPDATE password_resets
+       SET reset_jti = $1,
+           reset_token_expires_at = $2
+       WHERE id_usuario = $3
+         AND code = $4
+         AND used = FALSE
+         AND expires_at > NOW()
+         AND ($5::timestamptz IS NULL OR created_at = $5::timestamptz)
+       RETURNING id_usuario`,
+      [
+        resetJti,
+        resetTokenExpiresAt,
+        user.id_usuario,
+        code.trim(),
+        reset.created_at || null,
+      ],
+    );
+
+    if (bindResult.rows.length === 0) {
+      await clientDb.query("ROLLBACK");
+      return res.status(400).json({ message: "Código inválido o expirado" });
+    }
+
+    const resetToken = generatePasswordResetToken(user.id_usuario, {
+      jti: resetJti,
+      expiresInSeconds: ttlSeconds,
+    });
+
+    await clientDb.query("COMMIT");
     res.json({ message: "Código válido", resetToken });
   } catch (error) {
+    if (clientDb) {
+      try {
+        await clientDb.query("ROLLBACK");
+      } catch (_) {}
+    }
     console.error(error);
     res.status(500).json({ message: "Error al verificar código" });
+  } finally {
+    if (clientDb) {
+      clientDb.release();
+    }
   }
 });
 
@@ -395,10 +457,12 @@ router.post("/reset-password", recoveryRateLimiter, async (req, res) => {
       `UPDATE password_resets
        SET used = TRUE
        WHERE id_usuario = $1
+         AND reset_jti = $2
          AND used = FALSE
          AND expires_at > NOW()
+         AND reset_token_expires_at > NOW()
        RETURNING id_usuario`,
-      [userId],
+      [userId, decoded.jti],
     );
 
     if (consumeResult.rows.length === 0) {
