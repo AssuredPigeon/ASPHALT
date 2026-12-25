@@ -165,7 +165,10 @@
       "noSpaces": "Must not contain spaces",
       "needLetter": "Must contain at least one letter",
       "needNumber": "Must contain at least one number",
-      "generic": "An error occurred"
+      "generic": "An error occurred",
+      "sessionExpiredTitle": "Recovery session expired",
+      "sessionExpired": "Your verification session expired or is no longer valid. Please request a new code.",
+      "restartRecovery": "Request new code"
     }
   },
   "confirmPassword": {

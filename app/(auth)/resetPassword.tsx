@@ -76,14 +76,31 @@ export default function ResetPasswordScreen() {
         password
         });
 
+        sessionRef.current = null;
         clearPasswordResetSession();
         router.replace('/confirmPassword');
 
     } catch (error: any) {
-        Alert.alert(
-        'Error',
-        error?.response?.data?.message || t('resetPassword.errors.generic')
-        );
+        const status = error?.response?.status;
+        const message = error?.response?.data?.message || t('resetPassword.errors.generic');
+
+        if (status === 401 || status === 403 || status === 404) {
+            sessionRef.current = null;
+            clearPasswordResetSession();
+            Alert.alert(
+                t('resetPassword.errors.sessionExpiredTitle'),
+                error?.response?.data?.message || t('resetPassword.errors.sessionExpired'),
+                [
+                    {
+                        text: t('resetPassword.errors.restartRecovery'),
+                        onPress: () => router.replace('/recoverPassword'),
+                    },
+                ]
+            );
+            return;
+        }
+
+        Alert.alert('Error', message);
     } finally {
         setLoading(false);
     }

@@ -165,7 +165,10 @@
       "noSpaces": "No debe contener espacios",
       "needLetter": "Debe contener al menos una letra",
       "needNumber": "Debe contener al menos un número",
-      "generic": "Ocurrió un error"
+      "generic": "Ocurrió un error",
+      "sessionExpiredTitle": "Sesión de recuperación expirada",
+      "sessionExpired": "Tu sesión de recuperación expiró o dejó de ser válida. Solicita un nuevo código.",
+      "restartRecovery": "Solicitar nuevo código"
     }
   },
   "confirmPassword": {
