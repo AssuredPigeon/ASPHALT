@@ -94,8 +94,6 @@ node scripts/seed-tipos-superficie.js
 node scripts/import-calles.js
 ```
 
-*(Note: `backend/scripts/benchmark-calles.js` currently has a trailing `lis` identifier on line 150 that throws a `ReferenceError` at runtime if executed unmodified; see [ROADMAP.md](ROADMAP.md).)*
-
 ---
 
 ## 5. Run the Application Locally

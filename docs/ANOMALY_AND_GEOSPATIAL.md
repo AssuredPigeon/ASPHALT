@@ -104,7 +104,7 @@ Implemented in `components/Sensor/AcousticSensor.tsx` (active only when `driving
 Implemented in `backend/routes/anomalias.routes.js` (requires JWT via `authMiddleware`).
 
 ### 4.1 Geospatial Deduplication (10-Meter Radius)
-When `POST /api/anomalias` receives `{ latitud, longitud, id_tipo, severidad, id_viaje }`, it queries PostGIS using `geography` spheroidal meters on SRID 4326:
+When `POST /api/anomalias` receives `{ latitud, longitud, id_tipo, severidad, id_viaje }`, it validates finite geographic coordinates (`-90 <= latitud <= 90`, `-180 <= longitud <= 180`, positive integer `id_tipo`) and queries PostGIS inside a PostgreSQL transaction using `geography` spheroidal meters on SRID 4326 with `FOR UPDATE`:
 
 ```sql
 SELECT * FROM anomalias
@@ -115,24 +115,25 @@ WHERE ST_DWithin(
 )
 AND id_tipo = $3
 AND estado != 'resuelto'
-LIMIT 1;
+LIMIT 1
+FOR UPDATE;
 ```
 
 - **If a match exists within 10 m** (same `id_tipo`, not `resuelto`):
   - No new row is inserted into `anomalias`.
-  - Confidence increases: $\text{confianza}_{\text{new}} = \min(\text{confianza}_{\text{old}} + 5,\; 100)$.
-  - An audit row is added to `historial_anomalia` with `accion = 'validacion'`.
-  - It counts validation entries in `historial_anomalia`; if `total >= 3` and `estado === 'reportado'`, `anomalias.estado` is promoted to `'confirmado'`.
+  - If the same `id_usuario` already created or previously validated that anomaly (`historial_anomalia`), confidence is **not** incremented and no duplicate `'validacion'` row is written.
+  - Otherwise, confidence increases: $\text{confianza}_{\text{new}} = \min(\text{confianza}_{\text{old}} + 5,\; 100)$, and an audit row is added to `historial_anomalia` with `accion = 'validacion'`.
+  - Consensus counts `COUNT(DISTINCT h.id_usuario)` excluding creators (`NOT EXISTS` with `accion = 'creacion'`); if `total >= 3` and `estado === 'reportado'`, `anomalias.estado` is promoted to `'confirmado'`.
 - **If no match exists within 10 m**:
   - A new anomaly row is created with `origen = 'sensor'` and `estado = 'reportado'`.
 
 ### 4.2 Confidence Initialization & Lifecycle
 | Source / Endpoint | Initial Confidence | Increment Rule | Maximum | Confirmation Rule |
 | :--- | :---: | :---: | :---: | :--- |
-| `POST /api/anomalias` (`severidad = "severo"`) | `60` | `+5` per duplicate/validation | `100` | `>= 3` `'validacion'` rows → `'confirmado'` |
-| `POST /api/anomalias` (`severidad = "moderado"`) | `45` | `+5` per duplicate/validation | `100` | `>= 3` `'validacion'` rows → `'confirmado'` |
-| `POST /api/anomalias` (other / omitted `severidad`) | `30` | `+5` per duplicate/validation | `100` | `>= 3` `'validacion'` rows → `'confirmado'` |
-| `POST /api/anomalias/report` (manual report) | `40` | `+5` per validation | `100` | `>= 3` `'validacion'` rows via `/validate` or `/` |
+| `POST /api/anomalias` (`severidad = "severo"`) | `60` | `+5` per distinct validator | `100` | `>= 3` distinct non-creator `'validacion'` rows → `'confirmado'` |
+| `POST /api/anomalias` (`severidad = "moderado"`) | `45` | `+5` per distinct validator | `100` | `>= 3` distinct non-creator `'validacion'` rows → `'confirmado'` |
+| `POST /api/anomalias` (other / omitted `severidad`) | `30` | `+5` per distinct validator | `100` | `>= 3` distinct non-creator `'validacion'` rows → `'confirmado'` |
+| `POST /api/anomalias/report` (manual report) | `40` | `+5` per distinct validator | `100` | `>= 3` distinct non-creator `'validacion'` rows → `'confirmado'` |
 
 ### 4.3 Street Snapping (PostGIS KNN)
 New detections (via `POST /`, `POST /bulk`, and `POST /report`) are automatically linked to the closest street in `calles` using PostGIS 2D bounding-box KNN distance operator `<->`:
@@ -147,14 +148,11 @@ LIMIT 1;
 If `calles` has no geometries loaded, `id_calle` falls back to `1`.
 
 ### 4.4 Batch / Offline Sync (`POST /api/anomalias/bulk`)
-Accepts `{ detecciones: [...], id_viaje }`. For each item:
-1. Checks required fields (`latitud`, `longitud`, `id_tipo`), counting invalid items in `resultados.errores`.
-2. Runs the same 10 m `ST_DWithin` check (`estado != 'resuelto'`).
-3. Duplicates increment `confianza` by `+5` (max `100`), log `'validacion'`, and increment `resultados.validadas`.
-4. New items snap to the nearest street, insert with `30/45/60` initial confidence, log `'creacion'`, increment `estadisticas_viaje.baches_detectados` (if `id_viaje` is provided), and increment `resultados.nuevas`.
-5. After the loop, `estadisticas_usuario.total_baches` is incremented once in batch by `resultados.nuevas`, and the response includes `tiempo_ms`.
-
-> **Verified Limitation in `/bulk`:** Unlike `POST /api/anomalias` and `POST /api/anomalias/:id/validate`, `/bulk` does **not** check whether validations reached `>= 3` to transition `estado` to `'confirmado'`. Additionally, `POST /api/anomalias` uses `COUNT(*)` without checking distinct `id_usuario`, whereas `POST /:id/validate` explicitly blocks duplicate validation by the same user.
+Accepts `{ detecciones: [...], id_viaje }` inside a PostgreSQL transaction using per-item `SAVEPOINT det_item` isolation so an invalid or failing item does not abort valid items:
+1. Validates numeric coordinate ranges and `id_tipo`, counting invalid items in `resultados.errores`.
+2. Calls the same shared `processDetectedAnomaly` pipeline (`10 m` `ST_DWithin` check with `FOR UPDATE`, creator/repeat exclusion, `+5` confidence up to `100`, `>= 3` distinct-user promotion to `'confirmado'`).
+3. Counts new insertions (`resultados.nuevas`), valid confirmations (`resultados.validadas`), skipped creator/repeat hits (`resultados.omitidas`), and errors (`resultados.errores`).
+4. When `resultados.nuevas > 0`, `estadisticas_usuario.total_baches` is incremented once in batch, and the response includes `tiempo_ms`.
 
 ---
 
@@ -208,5 +206,5 @@ The street quality heatmap is **implemented and integrated** end-to-end:
 
 - **Orientation & Speed Sensitivity:** Magnitude $\sqrt{x^2+y^2+z^2}$ is orientation-invariant, which is practical for arbitrary mounts, but cannot distinguish vertical potholes from longitudinal braking/acceleration jolts without gyroscope/gravity-axis projection.
 - **Disconnection from Persistence:** `SensorModule` and `AcousticSensor` do not emit callbacks or store offline buffers to call `POST /api/anomalias` or `/bulk`.
-- **Heatmap Join Duplication Risk:** `GET /api/calles/viewport` performs `LEFT JOIN estado_calle` without `DISTINCT ON (id_calle)`; once `POST /api/calles/:id/recalcular` appends historical rows to `estado_calle`, `/viewport` can return duplicate segments for the same street.
+- **Concurrent Initial-Insert Race:** While `FOR UPDATE` serializes updates on an existing nearby anomaly, PostgreSQL `READ COMMITTED` transactions without a spatial exclusion constraint cannot guarantee by themselves that two simultaneous initial inserts within `10 m` at the same millisecond will not insert two nearby rows.
 - **Linear Quality Decay:** $100 - 10 \cdot N_{\text{active}}$ treats all anomaly types and severities equally and drops to `0` at 10 anomalies regardless of street length.

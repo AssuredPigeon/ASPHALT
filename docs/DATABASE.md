@@ -35,7 +35,7 @@ Accordingly, the tables, columns, and spatial operations documented below are **
 | `vehiculos` | `id_vehiculo`, `id_usuario`, `marca`, `modelo`, `año`, `tipo_suspension` | `id_vehiculo` *(inferred PK)*; `id_usuario` *(logical ref → `usuarios`)*; queries scoped by `id_usuario` |
 | `viajes` | `id_viaje`, `id_usuario`, `id_vehiculo`, `inicio_timestamp`, `fin_timestamp`, `distancia_km` | `id_viaje` *(inferred PK)*; `id_usuario` *(logical ref → `usuarios`)*, `id_vehiculo` *(logical ref → `vehiculos`, joined in queries)*; active trip defined by `fin_timestamp IS NULL` |
 | `estadisticas_viaje` | `id_viaje`, `baches_detectados`, `baches_evitados`, `alertas_emitidas` | `id_viaje` *(logical ref → `viajes`, joined in queries)*; created on `POST /api/viajes` and incremented on anomaly detection |
-| `estadisticas_usuario` | `id_usuario`, `total_viajes`, `total_baches`, `total_evitas`, `dinero_ahorrado_estimado` | `ON CONFLICT (id_usuario) DO UPDATE` in `anomalias.routes.js` requires a `UNIQUE` or `PRIMARY KEY` index on `id_usuario` in PostgreSQL |
+| `estadisticas_usuario` | `id_usuario`, `total_viajes`, `total_baches`, `total_evitas`, `dinero_ahorrado_estimado` | `ON CONFLICT (id_usuario) DO UPDATE` in `anomalias.routes.js` and `viajes.routes.js` requires a `UNIQUE` or `PRIMARY KEY` index on `id_usuario` in PostgreSQL *(pending verification against real DDL)* |
 | `estadisticas_por_tipo` | `id_usuario`, `id_tipo`, plus breakdown columns selected via `et.*` | `id_tipo` *(logical ref → `tipos_anomalia`, joined in `GET /api/users/profile`)* |
 
 ### 3. Geospatial Streets & Anomalies
@@ -43,7 +43,7 @@ Accordingly, the tables, columns, and spatial operations documented below are **
 | :--- | :--- | :--- |
 | `tipos_superficie` | `id_tipo`, `nombre` | `id_tipo` *(inferred PK)*; seeded by `seed-tipos-superficie.js`: `Asfalto`, `Concreto`, `Adoquín`, `Terracería`, `Grava`, `Empedrado`, `Desconocido` |
 | `calles` | `id_calle`, `nombre`, `tipo_superficie`, `geometria` | `id_calle` *(inferred PK)*; `tipo_superficie` *(logical ref → `tipos_superficie`, joined in queries)*; populated for Tijuana & Tecate via Overpass API (`import-calles.js`) |
-| `estado_calle` | `id_calle`, `indice_calidad`, `fecha_actualizacion` | `id_calle` *(logical ref → `calles`, joined in queries)*; initialized to `100` by `import-calles.js`; appended by `POST /api/calles/:id/recalcular` |
+| `estado_calle` | `id_calle`, `indice_calidad`, `fecha_actualizacion` | `id_calle` *(logical ref → `calles`, queried via `LEFT JOIN LATERAL ... ORDER BY fecha_actualizacion DESC LIMIT 1`)*; initialized to `100` by `import-calles.js`; appended by `POST /api/calles/:id/recalcular` |
 | `tipos_anomalia` | `id_tipo`, `nombre` | `id_tipo` *(inferred PK)*; joined by `anomalias`, `alertas`, and `users` queries |
 | `anomalias` | `id_anomalia`, `id_tipo`, `id_calle`, `origen`, `confianza`, `estado`, `latitud`, `longitud`, plus columns returned by `a.*` | `id_anomalia` *(inferred PK)*; `id_tipo` *(logical ref → `tipos_anomalia`)*, `id_calle` *(logical ref → `calles`)*; observed values: `origen` (`'sensor'` \| `'manual'`), `confianza` (`0–100`), `estado` (`'reportado'` \| `'confirmado'` \| `'resuelto'`) |
 | `historial_anomalia` | `id_anomalia`, `accion`, `id_usuario`, `fecha` | `id_anomalia` *(logical ref → `anomalias`)*, `id_usuario` *(logical ref → `usuarios`)*; observed `accion` values: `'creacion'`, `'validacion'`, `'resolucion'` |

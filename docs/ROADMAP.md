@@ -7,13 +7,13 @@ This roadmap tracks verified bugs/inconsistencies found during codebase audit al
 ## 1. Immediate Stabilization & Bug Fixes (Isolated Technical PRs)
 
 - [x] **Fix TypeScript Web Error:** Passed `isDriving={false}` and `onInitiateDriving={() => {}}` to `<SensorManager />` in `app/(tabs)/index.web.tsx` (`npx tsc --noEmit` passes with `0` errors).
-- [ ] **Fix `benchmark-calles.js` Runtime Error:** Remove stray `lis` identifier on line 150 (`benchmark(); lis`).
+- [x] **Fix `benchmark-calles.js` Runtime Error:** Removed stray `lis` identifier on line 150 (`benchmark();`).
 - [x] **Fix Google OAuth Client Key Mismatch:** Updated `app/(auth)/login.tsx` to destructure `accessToken` (matching `POST /auth/google` response) instead of `token` and added backend missing-token/email guards.
-- [ ] **Fix `GET /api/calles/viewport` Duplicate Row Risk:** Use `DISTINCT ON (ec.id_calle)` or a lateral latest-row join on `estado_calle` so recalculating street quality never returns duplicate street polylines.
-- [ ] **Unify Anomaly Consensus Rules:**
-  - Enforce distinct user counting (`COUNT(DISTINCT id_usuario)`) or unique user validation checks in `POST /api/anomalias`.
-  - Apply the `>= 3` validation confirmation promotion inside `POST /api/anomalias/bulk`.
-- [ ] **Initialize `estadisticas_usuario` Safely:** Use `ON CONFLICT (id_usuario) DO UPDATE` in `PUT /api/viajes/:id/end` (or create initial stats row at user registration).
+- [x] **Fix `GET /api/calles/viewport` Duplicate Row Risk:** Replaced plain `LEFT JOIN` with `LEFT JOIN LATERAL (... ORDER BY fecha_actualizacion DESC LIMIT 1)` so recalculating street quality never returns duplicate street polylines.
+- [x] **Unify Anomaly Consensus Rules:**
+  - Enforced distinct non-creator validator consensus (`COUNT(DISTINCT id_usuario)` excluding creators) and blocked creator self-validation / repeat validations in both `POST /api/anomalias` and `POST /:id/validate`.
+  - Unified `POST /api/anomalias` and `POST /api/anomalias/bulk` through a shared pipeline with `SAVEPOINT` batch isolation and `>= 3` confirmation promotion.
+- [x] **Initialize `estadisticas_usuario` Safely:** Used transactional `ON CONFLICT (id_usuario) DO UPDATE` in `PUT /api/viajes/:id/end` alongside transactional trip start/end locking (`FOR UPDATE`).
 - [ ] **Wire Remaining UI Settings & Clean Missing Routes:**
   - Connect `AppSettingsContext.units` (`'mi' | 'km'`) to `DrivingOverlay.tsx` and `TripInfoBar.tsx`.
   - Resolve or remove the missing `/VehicleIconScreen` link in `SettingsScreen.tsx`.

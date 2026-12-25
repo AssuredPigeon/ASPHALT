@@ -104,7 +104,7 @@ All endpoints require Bearer JWT (`authMiddleware`).
 | `GET` | `/api/users/profile` | Profile, `estadisticas_usuario`, `estadisticas_por_tipo`, and `vehiculos` | Backend ready |
 | `PUT` | `/api/users/profile` | Update `nombre`, `username` (unique check), and `avatar_url` via `COALESCE` | Integrated (`EditProfile.tsx`) |
 | `GET` | `/api/users/stats` | Aggregated stats + counts of completed trips, creations, and validations | Backend ready |
-| `GET` | `/api/users/contributions` | Paginated `historial_anomalia` joined with `anomalias` & `tipos_anomalia` (`?page=1&limit=20`) | Backend ready |
+| `GET` | `/api/users/contributions` | Paginated `historial_anomalia` joined with `anomalias` & `tipos_anomalia` (`page >= 1`, `1 <= limit <= 100`, default `20`) | Backend ready |
 
 - **`PUT /api/users/profile` Body:** `{ "nombre": "Demo Driver", "username": "demo_driver", "avatar_url": "https://example.supabase.co/storage/v1/object/public/avatars/1.jpg" }`
 - **Errors:** `400` (`"Ese username ya está en uso"`), `401`, `404` (`GET /profile`), `500`.
@@ -132,7 +132,7 @@ All endpoints require Bearer JWT and scope to `req.user.id_usuario`. **Status:**
 | Method | Path | Description | Details | Success |
 | :--- | :--- | :--- | :--- | :--- |
 | `POST` | `/api/viajes` | Start trip | Requires `id_vehiculo` owned by user; blocks if an active trip (`fin_timestamp IS NULL`) already exists (`400`); creates `estadisticas_viaje` row | `201` `{ viaje }` |
-| `PUT` | `/api/viajes/:id/end` | End active trip | Sets `fin_timestamp = CURRENT_TIMESTAMP`, `distancia_km` (default `0`), increments `estadisticas_usuario.total_viajes` | `200` `{ viaje }` |
+| `PUT` | `/api/viajes/:id/end` | End active trip | Validates `distancia_km >= 0` (default `0`), atomically closes active trip in a transaction (`fin_timestamp IS NULL`), and upserts `estadisticas_usuario.total_viajes` (`ON CONFLICT (id_usuario)`) | `200` `{ viaje }` |
 | `GET` | `/api/viajes/active` | Get current active trip | Joins `vehiculos`; returns `{ viaje: null }` if none | `200` `{ viaje }` |
 | `GET` | `/api/viajes` | List user trips | Joins `vehiculos` and `estadisticas_viaje`, ordered by `inicio_timestamp DESC` | `200` `{ viajes }` |
 | `GET` | `/api/viajes/:id` | Get trip detail | Path `id` | `200` `{ viaje }` / `404` |
@@ -145,30 +145,30 @@ All endpoints require Bearer JWT. **Status:** Implemented in backend; mobile cli
 
 ### `POST /api/anomalias`
 Registers a sensor anomaly or validates an existing one within `10 m` (`ST_DWithin`, same `id_tipo`, `estado != 'resuelto'`).
-- **Body:** `{ "latitud": 32.5312, "longitud": -117.0245, "id_tipo": 1, "severidad": "moderado", "id_viaje": 4 }` (`latitud`, `longitud`, `id_tipo` required).
+- **Body:** `{ "latitud": 32.5312, "longitud": -117.0245, "id_tipo": 1, "severidad": "moderado", "id_viaje": 4 }` (finite geographic coordinates including `0` and positive integer `id_tipo` required).
 - **Responses:**
   - `201 Created`: New anomaly (`nueva: true`, confidence `60` / `45` / `30`, snapped to nearest street via `<->`).
-  - `200 OK`: Existing nearby anomaly validated (`nueva: false`, confidence `+5` up to `100`, auto-promoted to `'confirmado'` at `>= 3` `'validacion'` rows).
+  - `200 OK`: Existing nearby anomaly validated by a distinct user (`nueva: false`, confidence `+5` up to `100`, auto-promoted to `'confirmado'` at `>= 3` distinct non-creator validators) or skipped (`nueva: false`) if already created/validated by the same user.
   - `400` / `401` / `500`.
 
 ### `POST /api/anomalias/bulk`
-Batch offline sync endpoint.
+Batch offline sync endpoint using PostgreSQL `SAVEPOINT` isolation per item and the shared detection/consensus pipeline.
 - **Body:** `{ "detecciones": [{ "latitud": 32.5312, "longitud": -117.0245, "id_tipo": 1, "severidad": "severo" }], "id_viaje": 4 }`
-- **Responses:** `201 Created`: `{ "message": "Bulk insert completado", "nuevas": 1, "validadas": 0, "errores": 0, "total_procesadas": 1, "tiempo_ms": 42 }`, `400` (empty/missing array), `401`, `500`.
+- **Responses:** `201 Created`: `{ "message": "Bulk insert completado", "nuevas": 1, "validadas": 0, "omitidas": 0, "errores": 0, "total_procesadas": 1, "tiempo_ms": 42 }`, `400` (empty/missing array), `401`, `500`.
 
 ### `GET /api/anomalias/viewport`
-- **Query:** `lat_min`, `lat_max`, `lng_min`, `lng_max` (all required → `400` if missing).
-- **Response:** `200 OK` `{ anomalias }` (non-resolved, includes `tipo_nombre` & `validaciones` count, ordered by `confianza DESC`, `LIMIT 200`).
+- **Query:** `lat_min`, `lat_max`, `lng_min`, `lng_max` (all required numeric → `400` if missing/invalid).
+- **Response:** `200 OK` `{ anomalias }` (non-resolved, includes `tipo_nombre` & distinct non-creator `validaciones` count, ordered by `confianza DESC`, `LIMIT 200`).
 
 ### `GET /api/anomalias/nearby`
-- **Query:** `lat`, `lng` (required → `400`), `radio` (optional, default `200` meters).
+- **Query:** `lat`, `lng` (required valid coordinates → `400`), `radio` (optional, default `200` meters, max `50000`).
 - **Response:** `200 OK` `{ anomalias }` (`estado IN ('reportado', 'confirmado')`, includes `distancia_metros`, ordered ascending).
 
 ### `GET /api/anomalias/:id`
 - **Response:** `200 OK` `{ anomalia, historial }` (anomaly joined with `tipos_anomalia` & `calles`, plus audit rows with `usuario_nombre`), `404` if not found.
 
 ### `POST /api/anomalias/:id/validate`
-Prevents duplicate validation by the same user (`400` `"Ya validaste esta anomalía"`), increments confidence `+5` (max `100`), inserts `'validacion'`, and sets `estado = 'confirmado'` if `total >= 3`.
+Rejects resolved anomalies, creator self-validation, and duplicate validation by the same user (`400`), increments confidence `+5` (max `100`), inserts `'validacion'`, and sets `estado = 'confirmado'` if distinct non-creator validators reach `>= 3`.
 - **Response:** `200 OK` `{ message, confianza, validaciones, estado }`, `400`, `404`, `500`.
 
 ### `POST /api/anomalias/:id/resolve`
@@ -188,7 +188,7 @@ All endpoints require Bearer JWT.
 
 | Method | Path | Description | Client Integration |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/calles/viewport` | Streets intersecting bbox (`south`, `north`, `west`, `east`, optional `limit=500`, `simplify`) as `{ lat, lng }[]` | **Integrated** (`AsphaltMap.tsx`) |
+| `GET` | `/api/calles/viewport` | Latest `estado_calle` (`LEFT JOIN LATERAL`) per street intersecting bbox (`south`, `north`, `west`, `east`, clamped `limit` `1–1000`, `simplify`) as `{ lat, lng }[]` | **Integrated** (`AsphaltMap.tsx`) |
 | `GET` | `/api/calles/:id/estado` | Latest `estado_calle` snapshot for street `id` (or `{ estado: null, message }`) | Backend ready |
 | `GET` | `/api/calles/ranking/peores` | Worst streets sorted ascending by `indice_calidad` (`?limit=20`) | Backend ready |
 | `POST` | `/api/calles/:id/recalcular` | Recalculates `max(0, min(100, 100 - total * 10))` and inserts `estado_calle` row | Backend ready |

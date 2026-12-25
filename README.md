@@ -52,7 +52,7 @@ Vialix is a collaborative academic prototype featuring a React Native mobile app
 | **On-Device Sensors (1D Kalman + Acoustic dB)** | **Implemented but not integrated** | Real-time UI telemetry runs during Driving Mode; persistence to the backend API is pending. |
 | **Google OAuth Mobile Flow** | **Integrated contract (pending live OAuth E2E)** | Backend ID-token verification and mobile `login.tsx` (`accessToken`) payload contract are aligned. |
 | **Profile History & Badges Screens** | **Demo data** | Profile history and badge screens currently display static preview data while backend endpoints are ready. |
-| **Backend Automated Tests** | **Implemented and verified** | **12 Jest + Supertest suites (`111` tests)** covering all 8 mounted route modules, `jti`-bound recovery, mobile refresh coordinator state machine, SSL pool configuration, rate limiting, and JWT/tier middleware with mocked database and external services. |
+| **Backend Automated Tests** | **Implemented and verified** | **12 Jest + Supertest suites (`115` tests)** covering all 8 mounted route modules, `jti`-bound recovery, unified anomaly consensus/batch `SAVEPOINT`s, mobile refresh coordinator state machine, SSL pool configuration, rate limiting, and JWT/tier middleware with mocked database and external services. |
 | **Frontend Tests, CI, Schema Export & ML** | **Planned** | Mobile component tests, GitHub Actions CI, reproducible PostgreSQL DDL/Docker setup, live PostGIS tests, and ML classification are tracked in the roadmap. |
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/TESTING.md](docs/TESTING.md) for specific known limitations, open technical findings, and verified test coverage details.

@@ -4,7 +4,7 @@
 
 | Layer | Status | Scope & Notes |
 | :--- | :--- | :--- |
-| **Backend REST API, Middleware & Auth Coordinator** | **Implemented and verified** | **12 Jest + Supertest suites (`111` tests)** exercising Express `backend/app.js`, persistent `jti`-bound password recovery, atomic refresh rotation, mobile refresh coordinator state machine, SSL pool configuration, and rate limiting with mocked PostgreSQL (`pg`), Google OAuth, and Nodemailer |
+| **Backend REST API, Middleware & Auth Coordinator** | **Implemented and verified** | **12 Jest + Supertest suites (`115` tests)** exercising Express `backend/app.js`, persistent `jti`-bound password recovery, atomic refresh rotation, unified anomaly consensus/batch `SAVEPOINT`s, `LEFT JOIN LATERAL` viewport SQL, trip transactions, mobile refresh coordinator state machine, SSL pool configuration, and rate limiting with mocked PostgreSQL (`pg`), Google OAuth, and Nodemailer |
 | **Frontend Static Checks (TypeScript, ESLint & Metro)** | **Verified (`0` errors)** | `npx tsc --noEmit` passes with **`0` errors**; `npm run lint` (`expo lint`) passes with **`0` errors** and `18` pre-existing warnings (`14` `react-hooks/exhaustive-deps` and `4` unused-variable declarations left untouched intentionally to preserve runtime behavior); `npx expo export --platform android` bundles `1608` Metro modules cleanly (`vialix_auth_session` verified in Hermes bundle; web SSR static export fails at pre-existing `i18n.ts` Node `window` access on `AsyncStorage`). Full UI component suites (`jest-expo`) remain planned |
 | **Live PostgreSQL + PostGIS Integration** | **Planned** | Current backend tests mock `db.query`; real PostGIS spatial engine execution requires a live PostgreSQL+PostGIS container (e.g., Docker Compose) |
 | **GitHub Actions CI** | **Planned** | Automated PR pipeline to be added after frontend tests and TypeScript fixes |
@@ -36,10 +36,10 @@ Dev dependencies in `backend/package.json`:
 cd backend
 npm ci
 
-# Run all 12 suites (111 tests)
+# Run all 12 suites (115 tests)
 npm test
 
-# Run unit/route suites only (11 suites, 104 tests)
+# Run unit/route suites only (11 suites, 108 tests)
 npm run test:unit
 
 # Run mocked multi-step integration flows (1 suite, 7 tests)
@@ -53,23 +53,23 @@ npm run test:coverage
 
 ## 4. Verified Suite Inventory & Coverage
 
-Verified via `jest --json`, `jest --runInBand --detectOpenHandles`, and parallel `jest --coverage` (all `12` suites, `111` passed, `0` failed, `0` skipped):
+Verified via `jest --json`, `jest --runInBand --detectOpenHandles`, and parallel `jest --coverage` (all `12` suites, `115` passed, `0` failed, `0` skipped):
 
 | Suite File | Type | Tests | Covered Components |
 | :--- | :--- | :---: | :--- |
-| `backend/tests/auth.test.js` | Unit / Route | 33 | `utils/jwt.js`, `authMiddleware.js`, `/auth/*` including `reset_jti` persistence, capped OTP TTL, concurrent replay rollbacks, atomic `/refresh` rotation |
-| `backend/tests/anomalias.test.js` | Unit / Route | 18 | `/api/anomalias` creation, 10 m spatial deduplication, `/bulk`, `/viewport`, `/nearby`, `/:id`, `/:id/validate`, `/:id/resolve`, `/report`, malformed JSON `400` |
-| `backend/tests/users.test.js` | Unit / Route | 9 | `/api/users/profile` (`GET`/`PUT`), `/stats`, paginated `/contributions` |
+| `backend/tests/auth.test.js` | Unit / Route | 33 | `utils/jwt.js`, `authMiddleware.js`, `/auth/*` including `reset_jti` persistence, PostgreSQL CTE `verify-code`, capped OTP TTL, concurrent replay rollbacks, atomic `/refresh` rotation |
+| `backend/tests/anomalias.test.js` | Unit / Route | 21 | `/api/anomalias` creation, 10 m spatial deduplication, finite `0, 0` & range guards, creator/repeat blocking, distinct non-creator `>= 3` consensus, `/bulk` (`SAVEPOINT` isolation & confirmation), `/viewport`, `/nearby`, `/:id`, `/:id/validate`, `/:id/resolve`, `/report`, malformed JSON `400` |
+| `backend/tests/users.test.js` | Unit / Route | 9 | `/api/users/profile` (`GET`/`PUT`), `/stats`, clamped paginated `/contributions` |
 | `backend/tests/alertas.test.js` | Unit / Route | 8 | `premiumMiddleware.js`, `/api/alertas/check` (`200 m` standard vs `500 m` `nivel >= 2`), `/log` |
 | `backend/tests/gamificacion.test.js` | Unit / Route | 7 | `/api/gamificacion/badges`, `/check-badges` thresholds, `/ranking`, `/points` |
-| `backend/tests/integration.flows.test.js` | Integration (Mocked DB) | 7 | Stateful multi-step flows including end-to-end recovery → old-session revocation → old-password rejection (`401`) → new-password login (`200`) + rollback check |
+| `backend/tests/integration.flows.test.js` | Integration (Mocked DB) | 7 | Stateful multi-step flows: Register→Login→`/me`→Anomaly; Create→Detail→Nearby; Creator blocked + 3 distinct validators→Confirmed→Resolve; Logout→Refresh fail; Bulk sync (`SAVEPOINT`); Failed login recovery; End-to-end OTP recovery + old-password rejection + new-password login |
+| `backend/tests/calles.test.js` | Unit / Route | 7 | `/api/calles/viewport` GeoJSON, `ST_Simplify`, `LEFT JOIN LATERAL` latest quality & clamped limits, `/:id/estado`, `/ranking/peores`, `/:id/recalcular`, `/:id/superficie` |
 | `backend/tests/mobileRefreshCoordinator.test.js` | Unit | 6 | `services/authRefreshCoordinator.js` shared promise mutex, transient network/`5xx`/`429` token preservation, definitive `401`/`403` wipe, logout/newer-login epoch races, loop guards |
-| `backend/tests/calles.test.js` | Unit / Route | 6 | `/api/calles/viewport` GeoJSON & `ST_Simplify`, `/:id/estado`, `/ranking/peores`, `/:id/recalcular`, `/:id/superficie` |
 | `backend/tests/vehiculos.test.js` | Unit / Route | 6 | `/api/vehiculos` CRUD & user ownership checks |
-| `backend/tests/viajes.test.js` | Unit / Route | 5 | `/api/viajes` start, active trip conflict, end, list, detail |
+| `backend/tests/viajes.test.js` | Unit / Route | 5 | `/api/viajes` transactional start, active trip conflict, transactional end + `ON CONFLICT` stats upsert, concurrent close guard, list, detail |
 | `backend/tests/dbConfig.test.js` | Unit | 4 | `utils/dbConfig.js` TLS defaults, `sslmode` stripping, `DATABASE_CA_CERT`, local/prod guards |
 | `backend/tests/rateLimit.test.js` | Integration (Mocked DB) | 2 | `middleware/rateLimitMiddleware.js` throttling (`429`) on `/auth/login` and `/auth/forgot-password` |
-| **Total** | **12 Suites** | **111** | **111 passed, 0 failed, 0 skipped** |
+| **Total** | **12 Suites** | **115** | **115 passed, 0 failed, 0 skipped** |
 
 ### Coverage Scope & Results
 
@@ -77,7 +77,7 @@ Verified via `jest --json`, `jest --runInBand --detectOpenHandles`, and parallel
 
 | File | % Statements | % Branches | % Functions | % Lines |
 | :--- | :---: | :---: | :---: | :---: |
-| **All files** | **99.62%** | **93.35%** | **100.00%** | **99.62%** |
+| **All files** | **99.88%** | **89.88%** | **100.00%** | **99.88%** |
 | `backend/app.js` | 95.83% | 50.00% | 100.00% | 95.83% |
 | `backend/middleware/authMiddleware.js` | 100.00% | 100.00% | 100.00% | 100.00% |
 | `backend/middleware/premiumMiddleware.js` | 100.00% | 100.00% | 100.00% | 100.00% |
@@ -85,10 +85,10 @@ Verified via `jest --json`, `jest --runInBand --detectOpenHandles`, and parallel
 | `backend/utils/dbConfig.js` | 100.00% | 89.47% | 100.00% | 100.00% |
 | `backend/utils/jwt.js` | 100.00% | 100.00% | 100.00% | 100.00% |
 | `backend/routes/auth.routes.js` | 100.00% | 89.06% | 100.00% | 100.00% |
-| `backend/routes/anomalias.routes.js` | 98.69% | 98.57% | 100.00% | 98.69% |
-| `backend/routes/viajes.routes.js` | 100.00% | 93.75% | 100.00% | 100.00% |
-| `backend/routes/calles.routes.js` | 100.00% | 100.00% | 100.00% | 100.00% |
-| `backend/routes/users.routes.js` | 100.00% | 100.00% | 100.00% | 100.00% |
+| `backend/routes/anomalias.routes.js` | 100.00% | 88.98% | 100.00% | 100.00% |
+| `backend/routes/viajes.routes.js` | 100.00% | 81.57% | 100.00% | 100.00% |
+| `backend/routes/calles.routes.js` | 100.00% | 94.59% | 100.00% | 100.00% |
+| `backend/routes/users.routes.js` | 100.00% | 94.44% | 100.00% | 100.00% |
 | `backend/routes/vehiculos.routes.js` | 100.00% | 100.00% | 100.00% | 100.00% |
 | `backend/routes/gamificacion.routes.js` | 100.00% | 100.00% | 100.00% | 100.00% |
 | `backend/routes/alertas.routes.js` | 100.00% | 100.00% | 100.00% | 100.00% |
@@ -97,6 +97,6 @@ Verified via `jest --json`, `jest --runInBand --detectOpenHandles`, and parallel
 
 ## 5. Next Testing Milestones
 
-- **Frontend Unit & Component Tests (`jest-expo` + `@testing-library/react-native`):** Test `SensorModule` Kalman filtering/thresholds, `AcousticSensor` dB mapping, `StreetQualityLayer`, and map/auth flows after fixing `app/(tabs)/index.web.tsx`.
-- **GitHub Actions CI (`.github/workflows/ci.yml`):** Run `backend` Jest suite, OpenAPI lint (`@redocly/cli`), and frontend TypeScript/ESLint/Jest checks on every PR.
-- **Live PostGIS Integration Tests:** Execute real spatial queries (`ST_DWithin`, `<->`, `ST_MakeEnvelope`, `ST_Simplify`) against an ephemeral `postgis/postgis` container in Docker/CI.
+- **GitHub Actions CI (`.github/workflows/ci.yml`):** Run `backend` Jest suite, OpenAPI lint (`@redocly/cli`), and frontend TypeScript/ESLint checks on every PR.
+- **Frontend UI Suites (`jest-expo` + `@testing-library/react-native`):** Test `SensorModule` Kalman filtering/thresholds, `AcousticSensor` dB mapping, `StreetQualityLayer`, and map/auth screens.
+- **Live PostGIS Integration Tests:** Execute real spatial queries (`ST_DWithin`, `<->`, `ST_MakeEnvelope`, `ST_Simplify`, `LEFT JOIN LATERAL`, `SAVEPOINT`) against an ephemeral `postgis/postgis` container.
