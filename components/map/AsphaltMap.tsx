@@ -250,7 +250,7 @@ const AsphaltMap = forwardRef<AsphaltMapHandle, Props>(({ location, isDriving = 
         const kept = prev.filter(c => !ids.has(c.id_calle));
         return [...kept, ...data];
       });
-    } catch (e) {
+    } catch {
       // Silencioso - mantiene las calles que ya tenía
     }
   };
@@ -602,6 +602,8 @@ const AsphaltMap = forwardRef<AsphaltMapHandle, Props>(({ location, isDriving = 
     </>
   );
 });
+
+AsphaltMap.displayName = 'AsphaltMap';
 
 export default AsphaltMap;
 
