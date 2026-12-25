@@ -2,8 +2,15 @@
 
 const mockVerifyIdToken = jest.fn();
 const mockSendMail = jest.fn();
+const mockClient = {
+  query: jest.fn(),
+  release: jest.fn(),
+};
 
-jest.mock('../db', () => ({ query: jest.fn() }));
+jest.mock('../db', () => ({
+  query: jest.fn(),
+  connect: jest.fn(),
+}));
 jest.mock('google-auth-library', () => ({
   OAuth2Client: jest.fn().mockImplementation(() => ({
     verifyIdToken: mockVerifyIdToken,
@@ -20,11 +27,20 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const app = require('../app');
 const db = require('../db');
-const { generateAccessToken, generateRefreshToken } = require('../utils/jwt');
+const {
+  generateAccessToken,
+  generateRefreshToken,
+  generatePasswordResetToken,
+  verifyPasswordResetToken,
+} = require('../utils/jwt');
 const { makeToken } = require('./helpers/testUtils');
 
 beforeEach(() => {
   db.query.mockReset();
+  db.connect.mockReset();
+  mockClient.query.mockReset();
+  mockClient.release.mockReset();
+  db.connect.mockResolvedValue(mockClient);
   mockVerifyIdToken.mockReset();
   mockSendMail.mockReset();
 });
@@ -41,6 +57,49 @@ describe('JWT Utilities & authMiddleware', () => {
   test('generateRefreshToken generates a 128-char hex token', () => {
     const refresh = generateRefreshToken();
     expect(refresh).toMatch(/^[a-f0-9]{128}$/);
+  });
+
+  test('generatePasswordResetToken issues short-lived (<=10m) recovery token without PII or OTP', () => {
+    const resetToken = generatePasswordResetToken(42);
+    const decoded = verifyPasswordResetToken(resetToken);
+
+    expect(decoded.sub).toBe('42');
+    expect(decoded.purpose).toBe('password_reset');
+    expect(decoded.jti).toBeDefined();
+    expect(decoded.email).toBeUndefined();
+    expect(decoded.code).toBeUndefined();
+    expect(decoded.exp - decoded.iat).toBeLessThanOrEqual(600);
+  });
+
+  test('verifyPasswordResetToken rejects normal access tokens, wrong-purpose payloads, and supports PASSWORD_RESET_SECRET override', () => {
+    const accessToken = generateAccessToken({ id_usuario: 42, email: 'jwt@example.com' });
+    expect(() => verifyPasswordResetToken(accessToken)).toThrow();
+
+    const wrongPurpose = jwt.sign(
+      { sub: '42', jti: 'jti-1', purpose: 'other' },
+      process.env.PASSWORD_RESET_SECRET || require('crypto')
+        .createHmac('sha256', process.env.JWT_SECRET)
+        .update('vialix:password-reset:v1')
+        .digest('hex'),
+      { expiresIn: '5m' }
+    );
+    expect(() => verifyPasswordResetToken(wrongPurpose)).toThrow(/invalid password reset token/i);
+
+    const origResetSecret = process.env.PASSWORD_RESET_SECRET;
+    const origJwtSecret = process.env.JWT_SECRET;
+    try {
+      process.env.PASSWORD_RESET_SECRET = 'dedicated-reset-secret';
+      const dedicatedToken = generatePasswordResetToken(77);
+      expect(verifyPasswordResetToken(dedicatedToken).sub).toBe('77');
+
+      delete process.env.PASSWORD_RESET_SECRET;
+      delete process.env.JWT_SECRET;
+      expect(() => generatePasswordResetToken(77)).toThrow(/JWT_SECRET is not configured/i);
+    } finally {
+      if (origResetSecret === undefined) delete process.env.PASSWORD_RESET_SECRET;
+      else process.env.PASSWORD_RESET_SECRET = origResetSecret;
+      process.env.JWT_SECRET = origJwtSecret;
+    }
   });
 
   test('rejects protected route without Bearer header with 401', async () => {
@@ -74,18 +133,56 @@ describe('JWT Utilities & authMiddleware', () => {
 });
 
 describe('POST /auth/register', () => {
-  test('registers new user and returns 200', async () => {
+  test('registers new user with normalized email and returns HTTP 200', async () => {
     db.query
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] });
 
     const res = await request(app)
       .post('/auth/register')
-      .send({ email: 'newdriver@example.com', password: 'Password123' });
+      .send({ email: '  NewDriver@Example.COM ', password: 'Password123' });
 
     expect(res.status).toBe(200);
     expect(res.body.message).toMatch(/registrado/i);
     expect(db.query).toHaveBeenCalledTimes(2);
+    expect(db.query.mock.calls[0][1]).toEqual(['newdriver@example.com']);
+    expect(db.query.mock.calls[1][1][0]).toBe('newdriver@example.com');
+  });
+
+  test('rejects invalid email format or missing fields with 400', async () => {
+    const invalidEmail = await request(app)
+      .post('/auth/register')
+      .send({ email: 'not-an-email', password: 'Password123' });
+    expect(invalidEmail.status).toBe(400);
+
+    const nonString = await request(app)
+      .post('/auth/register')
+      .send({ email: { bad: true }, password: 'Password123' });
+    expect(nonString.status).toBe(400);
+  });
+
+  test('rejects weak passwords on register with 400', async () => {
+    const shortPass = await request(app)
+      .post('/auth/register')
+      .send({ email: 'user@example.com', password: 'abc1' });
+    expect(shortPass.status).toBe(400);
+
+    const noNumber = await request(app)
+      .post('/auth/register')
+      .send({ email: 'user@example.com', password: 'OnlyLetters' });
+    expect(noNumber.status).toBe(400);
+
+    const noLetter = await request(app)
+      .post('/auth/register')
+      .send({ email: 'user@example.com', password: '12345678' });
+    expect(noLetter.status).toBe(400);
+
+    const withSpaces = await request(app)
+      .post('/auth/register')
+      .send({ email: 'user@example.com', password: 'Pass word123' });
+    expect(withSpaces.status).toBe(400);
+
+    expect(db.query).not.toHaveBeenCalled();
   });
 
   test('returns 400 when email is already registered', async () => {
@@ -111,6 +208,13 @@ describe('POST /auth/register', () => {
 });
 
 describe('POST /auth/login (including API-02)', () => {
+  test('returns 400 when email or password is missing or invalid type', async () => {
+    const res = await request(app)
+      .post('/auth/login')
+      .send({ email: '   ', password: '' });
+    expect(res.status).toBe(400);
+  });
+
   test('[API-02] returns generic 401 when email does not exist', async () => {
     db.query.mockResolvedValueOnce({ rows: [] });
 
@@ -150,8 +254,8 @@ describe('POST /auth/login (including API-02)', () => {
     expect(res.body.message).toMatch(/credenciales inválidas/i);
   });
 
-  test('returns 200 with accessToken, refreshToken, and user on valid login', async () => {
-    const hash = await bcrypt.hash('CorrectPass1', 10);
+  test('allows legacy shorter password for existing accounts on login and normalizes email', async () => {
+    const hash = await bcrypt.hash('1234', 10);
     db.query
       .mockResolvedValueOnce({
         rows: [{
@@ -169,20 +273,39 @@ describe('POST /auth/login (including API-02)', () => {
 
     const res = await request(app)
       .post('/auth/login')
-      .send({ email: 'user@example.com', password: 'CorrectPass1' });
+      .send({ email: ' USER@example.com ', password: '1234' });
 
     expect(res.status).toBe(200);
     expect(res.body.accessToken).toBeDefined();
     expect(res.body.refreshToken).toBeDefined();
     expect(res.body.user.email).toBe('user@example.com');
     expect(res.body.user.password_hash).toBeUndefined();
+    expect(db.query.mock.calls[0][1]).toEqual(['user@example.com']);
   });
 });
 
 describe('POST /auth/google', () => {
+  test('returns 400 when id_token is missing or empty', async () => {
+    const res = await request(app).post('/auth/google').send({});
+    expect(res.status).toBe(400);
+    expect(mockVerifyIdToken).not.toHaveBeenCalled();
+  });
+
+  test('returns 401 when verified Google payload lacks email', async () => {
+    mockVerifyIdToken.mockResolvedValueOnce({
+      getPayload: () => ({ name: 'No Email', sub: 'google-sub-no-email' }),
+    });
+
+    const res = await request(app)
+      .post('/auth/google')
+      .send({ id_token: 'token-without-email' });
+
+    expect(res.status).toBe(401);
+  });
+
   test('creates new user and links google provider when not yet registered', async () => {
     mockVerifyIdToken.mockResolvedValueOnce({
-      getPayload: () => ({ email: 'guser@example.com', name: 'Google Driver', sub: 'google-sub-123' }),
+      getPayload: () => ({ email: 'GUser@Example.COM', name: 'Google Driver', sub: 'google-sub-123' }),
     });
 
     db.query
@@ -202,6 +325,7 @@ describe('POST /auth/google', () => {
     expect(res.body.accessToken).toBeDefined();
     expect(res.body.refreshToken).toBeDefined();
     expect(res.body.user.id_usuario).toBe(12);
+    expect(res.body.token).toBeUndefined();
   });
 
   test('returns 401 when Google token verification fails', async () => {
@@ -217,9 +341,13 @@ describe('POST /auth/google', () => {
 });
 
 describe('Password Recovery Flow (/forgot-password, /verify-code, /reset-password)', () => {
-  test('POST /auth/forgot-password returns 404 when email is not registered', async () => {
-    db.query.mockResolvedValueOnce({ rows: [] });
+  test('POST /auth/forgot-password returns 400 on invalid email and 404 when unregistered', async () => {
+    const bad = await request(app)
+      .post('/auth/forgot-password')
+      .send({ email: 'bad-email' });
+    expect(bad.status).toBe(400);
 
+    db.query.mockResolvedValueOnce({ rows: [] });
     const res = await request(app)
       .post('/auth/forgot-password')
       .send({ email: 'unknown@example.com' });
@@ -227,9 +355,10 @@ describe('Password Recovery Flow (/forgot-password, /verify-code, /reset-passwor
     expect(res.status).toBe(404);
   });
 
-  test('POST /auth/forgot-password stores 6-digit OTP and sends email (mocked SMTP)', async () => {
+  test('POST /auth/forgot-password invalidates prior unused OTPs, stores 6-digit OTP, and sends email', async () => {
     db.query
       .mockResolvedValueOnce({ rows: [{ id_usuario: 9 }] })
+      .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] });
     mockSendMail.mockResolvedValueOnce({ messageId: 'mock-msg-1' });
 
@@ -238,10 +367,13 @@ describe('Password Recovery Flow (/forgot-password, /verify-code, /reset-passwor
       .send({ email: 'driver@example.com' });
 
     expect(res.status).toBe(200);
+    expect(db.query.mock.calls[1][0]).toMatch(/UPDATE password_resets SET used = TRUE/i);
+    const insertedCode = db.query.mock.calls[2][1][1];
+    expect(insertedCode).toMatch(/^\d{6}$/);
     expect(mockSendMail).toHaveBeenCalledTimes(1);
   });
 
-  test('POST /auth/verify-code validates active non-expired code and rejects expired code', async () => {
+  test('POST /auth/verify-code validates active OTP, returns single-purpose resetToken, and rejects expired OTP', async () => {
     db.query
       .mockResolvedValueOnce({ rows: [{ id_usuario: 9 }] })
       .mockResolvedValueOnce({
@@ -252,6 +384,12 @@ describe('Password Recovery Flow (/forgot-password, /verify-code, /reset-passwor
       .post('/auth/verify-code')
       .send({ email: 'driver@example.com', code: '123456' });
     expect(okRes.status).toBe(200);
+    expect(okRes.body.resetToken).toBeDefined();
+
+    const decoded = verifyPasswordResetToken(okRes.body.resetToken);
+    expect(decoded.sub).toBe('9');
+    expect(decoded.purpose).toBe('password_reset');
+    expect(decoded.email).toBeUndefined();
 
     db.query
       .mockResolvedValueOnce({ rows: [{ id_usuario: 9 }] })
@@ -266,41 +404,160 @@ describe('Password Recovery Flow (/forgot-password, /verify-code, /reset-passwor
     expect(expRes.body.message).toMatch(/expirado/i);
   });
 
-  test('POST /auth/reset-password hashes new password and marks codes used', async () => {
-    db.query
-      .mockResolvedValueOnce({ rows: [{ id_usuario: 9 }] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] });
+  test('POST /auth/reset-password rejects missing, invalid, expired, or access-typed resetToken with 401', async () => {
+    const missingRes = await request(app)
+      .post('/auth/reset-password')
+      .send({ email: 'driver@example.com', password: 'NewStrongPassword1' });
+    expect(missingRes.status).toBe(401);
+
+    const accessAsReset = generateAccessToken({ id_usuario: 9, email: 'driver@example.com' });
+    const wrongPurposeRes = await request(app)
+      .post('/auth/reset-password')
+      .send({ resetToken: accessAsReset, password: 'NewStrongPassword1' });
+    expect(wrongPurposeRes.status).toBe(401);
+
+    const expiredReset = jwt.sign(
+      { sub: '9', jti: 'expired-jti', purpose: 'password_reset' },
+      jwt.decode(generatePasswordResetToken(9)) ? process.env.JWT_SECRET : 'x',
+      { expiresIn: -10 }
+    );
+    const expiredRes = await request(app)
+      .post('/auth/reset-password')
+      .send({ resetToken: expiredReset, password: 'NewStrongPassword1' });
+    expect(expiredRes.status).toBe(401);
+    expect(db.connect).not.toHaveBeenCalled();
+  });
+
+  test('POST /auth/reset-password atomically consumes reset authorization, updates password, and revokes refresh tokens', async () => {
+    const resetToken = generatePasswordResetToken(9);
+    mockClient.query
+      .mockResolvedValueOnce({}) // BEGIN
+      .mockResolvedValueOnce({ rows: [{ id_usuario: 9 }] }) // UPDATE password_resets ... RETURNING
+      .mockResolvedValueOnce({ rows: [{ id_usuario: 9, email: 'driver@example.com' }] }) // SELECT usuarios
+      .mockResolvedValueOnce({ rows: [] }) // UPDATE usuarios
+      .mockResolvedValueOnce({ rows: [] }) // UPDATE refresh_tokens
+      .mockResolvedValueOnce({}); // COMMIT
 
     const res = await request(app)
       .post('/auth/reset-password')
-      .send({ email: 'driver@example.com', password: 'NewStrongPassword1' });
+      .send({ resetToken, password: 'NewStrongPassword1' });
 
     expect(res.status).toBe(200);
     expect(res.body.message).toMatch(/actualizada/i);
+    expect(mockClient.query.mock.calls.map((c) => c[0])).toEqual([
+      'BEGIN',
+      expect.stringMatching(/UPDATE password_resets/i),
+      expect.stringMatching(/SELECT id_usuario, email FROM usuarios/i),
+      expect.stringMatching(/UPDATE usuarios SET password_hash/i),
+      expect.stringMatching(/UPDATE refresh_tokens SET revoked = TRUE/i),
+      'COMMIT',
+    ]);
+    expect(mockClient.release).toHaveBeenCalledTimes(1);
+  });
+
+  test('POST /auth/reset-password rejects replay when OTP authorization already consumed (rolls back transaction)', async () => {
+    const resetToken = generatePasswordResetToken(9);
+    mockClient.query
+      .mockResolvedValueOnce({}) // BEGIN
+      .mockResolvedValueOnce({ rows: [] }) // 0 rows updated -> already used or expired
+      .mockResolvedValueOnce({}); // ROLLBACK
+
+    const res = await request(app)
+      .post('/auth/reset-password')
+      .send({ resetToken, password: 'NewStrongPassword1' });
+
+    expect(res.status).toBe(401);
+    expect(mockClient.query).toHaveBeenLastCalledWith('ROLLBACK');
+    expect(mockClient.release).toHaveBeenCalledTimes(1);
+  });
+
+  test('POST /auth/reset-password rejects weak password (400) and mismatched optional email (403)', async () => {
+    const resetToken = generatePasswordResetToken(9);
+
+    const weakRes = await request(app)
+      .post('/auth/reset-password')
+      .send({ resetToken, password: 'weak' });
+    expect(weakRes.status).toBe(400);
+
+    mockClient.query
+      .mockResolvedValueOnce({}) // BEGIN
+      .mockResolvedValueOnce({ rows: [{ id_usuario: 9 }] }) // UPDATE password_resets
+      .mockResolvedValueOnce({ rows: [{ id_usuario: 9, email: 'owner@example.com' }] }) // SELECT usuarios
+      .mockResolvedValueOnce({}); // ROLLBACK
+
+    const mismatchRes = await request(app)
+      .post('/auth/reset-password')
+      .send({ resetToken, email: 'other@example.com', password: 'NewStrongPassword1' });
+
+    expect(mismatchRes.status).toBe(403);
+    expect(mockClient.query).toHaveBeenLastCalledWith('ROLLBACK');
+    expect(mockClient.release).toHaveBeenCalledTimes(1);
   });
 });
 
-describe('Refresh, Logout & /auth/me', () => {
-  test('POST /auth/refresh returns 401 if refreshToken missing, 403 if invalid/expired, 200 if valid', async () => {
+describe('Refresh Rotation, Logout & /auth/me', () => {
+  test('POST /auth/refresh rotates refreshToken atomically in a transaction and returns new accessToken & refreshToken', async () => {
     const missing = await request(app).post('/auth/refresh').send({});
     expect(missing.status).toBe(401);
 
-    db.query.mockResolvedValueOnce({ rows: [] });
+    // Revoked or expired refreshToken
+    mockClient.query
+      .mockResolvedValueOnce({}) // BEGIN
+      .mockResolvedValueOnce({ rows: [] }) // UPDATE RETURNING empty
+      .mockResolvedValueOnce({}); // ROLLBACK
     const invalid = await request(app).post('/auth/refresh').send({ refreshToken: 'revoked' });
     expect(invalid.status).toBe(403);
+    expect(mockClient.query).toHaveBeenLastCalledWith('ROLLBACK');
+    expect(mockClient.release).toHaveBeenCalledTimes(1);
 
-    db.query
+    mockClient.query.mockReset();
+    mockClient.release.mockReset();
+
+    // Valid rotation
+    mockClient.query
+      .mockResolvedValueOnce({}) // BEGIN
+      .mockResolvedValueOnce({ rows: [{ id_usuario: 1 }] }) // UPDATE refresh_tokens SET revoked = TRUE ... RETURNING
       .mockResolvedValueOnce({
-        rows: [{ id_usuario: 1, token: 'valid-rt', expires_at: new Date(Date.now() + 60000).toISOString() }],
+        rows: [{ id_usuario: 1, email: 'driver@example.com', nombre: 'Driver' }],
       })
-      .mockResolvedValueOnce({
-        rows: [{ id_usuario: 1, email: 'driver@example.com' }],
-      });
+      .mockResolvedValueOnce({ rows: [] }) // INSERT new refresh_token
+      .mockResolvedValueOnce({}); // COMMIT
 
-    const valid = await request(app).post('/auth/refresh').send({ refreshToken: 'valid-rt' });
+    const valid = await request(app).post('/auth/refresh').send({ refreshToken: 'valid-rt-1' });
     expect(valid.status).toBe(200);
     expect(valid.body.accessToken).toBeDefined();
+    expect(valid.body.refreshToken).toMatch(/^[a-f0-9]{128}$/);
+    expect(valid.body.refreshToken).not.toBe('valid-rt-1');
+    expect(mockClient.query.mock.calls.map((c) => c[0])).toEqual([
+      'BEGIN',
+      expect.stringMatching(/UPDATE refresh_tokens\s+SET revoked = TRUE/i),
+      expect.stringMatching(/SELECT .* FROM usuarios/i),
+      expect.stringMatching(/INSERT INTO refresh_tokens/i),
+      'COMMIT',
+    ]);
+    expect(mockClient.release).toHaveBeenCalledTimes(1);
+  });
+
+  test('POST /auth/refresh handles concurrent reuse without globally revoking other user sessions and rolls back on failure', async () => {
+    // Call 1 succeeds, Call 2 hits 0 rows from atomic UPDATE and rolls back without issuing extra UPDATEs
+    mockClient.query
+      .mockResolvedValueOnce({}) // BEGIN #1
+      .mockResolvedValueOnce({ rows: [{ id_usuario: 1 }] })
+      .mockResolvedValueOnce({ rows: [{ id_usuario: 1, email: 'driver@example.com' }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({}) // COMMIT #1
+      .mockResolvedValueOnce({}) // BEGIN #2
+      .mockResolvedValueOnce({ rows: [] }) // atomic UPDATE returns empty for replay
+      .mockResolvedValueOnce({}); // ROLLBACK #2
+
+    const first = await request(app).post('/auth/refresh').send({ refreshToken: 'rt-shared' });
+    const replay = await request(app).post('/auth/refresh').send({ refreshToken: 'rt-shared' });
+
+    expect(first.status).toBe(200);
+    expect(replay.status).toBe(403);
+    const issuedQueries = mockClient.query.mock.calls.map((c) => c[0]);
+    expect(issuedQueries.some((q) => /WHERE id_usuario = \$1/i.test(q) && /UPDATE refresh_tokens/i.test(q))).toBe(false);
+    expect(mockClient.release).toHaveBeenCalledTimes(2);
   });
 
   test('POST /auth/logout requires refreshToken (400) and revokes token (200)', async () => {
@@ -327,8 +584,7 @@ describe('Refresh, Logout & /auth/me', () => {
     expect(missing.status).toBe(404);
   });
 
-  test('covers existing Google user, DB error branches, and expired/invalid OTP cases', async () => {
-    // Existing Google user with existing provider
+  test('covers existing Google user, DB error branches, and transaction rollback 500s', async () => {
     mockVerifyIdToken.mockResolvedValueOnce({
       getPayload: () => ({ email: 'existing.g@example.com', name: 'Existing', sub: 'sub-existing' }),
     });
@@ -348,11 +604,14 @@ describe('Refresh, Logout & /auth/me', () => {
     // /auth/forgot-password SMTP 500
     db.query
       .mockResolvedValueOnce({ rows: [{ id_usuario: 9 }] })
+      .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] });
     mockSendMail.mockRejectedValueOnce(new Error('SMTP down'));
     expect((await request(app).post('/auth/forgot-password').send({ email: 'driver@example.com' })).status).toBe(500);
 
-    // /auth/verify-code user not found (404), invalid code (400), DB 500
+    // /auth/verify-code validation 400, user not found (404), invalid code (400), DB 500
+    expect((await request(app).post('/auth/verify-code').send({ email: 'driver@example.com' })).status).toBe(400);
+
     db.query.mockResolvedValueOnce({ rows: [] });
     expect((await request(app).post('/auth/verify-code').send({ email: 'no@example.com', code: '111111' })).status).toBe(404);
 
@@ -364,21 +623,40 @@ describe('Refresh, Logout & /auth/me', () => {
     db.query.mockRejectedValueOnce(new Error('DB failure'));
     expect((await request(app).post('/auth/verify-code').send({ email: 'driver@example.com', code: '000000' })).status).toBe(500);
 
-    // /auth/reset-password 404 & 500
-    db.query.mockResolvedValueOnce({ rows: [] });
-    expect((await request(app).post('/auth/reset-password').send({ email: 'no@example.com', password: '123' })).status).toBe(404);
+    // /auth/reset-password 404 & transaction DB 500 with rollback + release
+    const resetToken = generatePasswordResetToken(9);
+    mockClient.query
+      .mockResolvedValueOnce({}) // BEGIN
+      .mockResolvedValueOnce({ rows: [{ id_usuario: 9 }] })
+      .mockResolvedValueOnce({ rows: [] }) // user not found
+      .mockResolvedValueOnce({}); // ROLLBACK
+    expect(
+      (await request(app).post('/auth/reset-password').send({ resetToken, password: 'NewStrongPassword1' })).status
+    ).toBe(404);
 
-    db.query.mockRejectedValueOnce(new Error('DB failure'));
-    expect((await request(app).post('/auth/reset-password').send({ email: 'driver@example.com', password: '123' })).status).toBe(500);
+    mockClient.query
+      .mockResolvedValueOnce({}) // BEGIN
+      .mockRejectedValueOnce(new Error('DB failure'))
+      .mockResolvedValueOnce({}); // ROLLBACK
+    expect(
+      (await request(app).post('/auth/reset-password').send({ resetToken, password: 'NewStrongPassword1' })).status
+    ).toBe(500);
+    expect(mockClient.release).toHaveBeenCalledTimes(2);
 
-    // /auth/refresh expired (403) & DB 500
-    db.query.mockResolvedValueOnce({
-      rows: [{ id_usuario: 1, token: 'exp', expires_at: new Date(Date.now() - 60000).toISOString() }],
-    });
-    expect((await request(app).post('/auth/refresh').send({ refreshToken: 'exp' })).status).toBe(403);
+    // /auth/refresh missing user (403) & transaction DB 500
+    mockClient.query
+      .mockResolvedValueOnce({}) // BEGIN
+      .mockResolvedValueOnce({ rows: [{ id_usuario: 99 }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({}); // ROLLBACK
+    expect((await request(app).post('/auth/refresh').send({ refreshToken: 'orphan-rt' })).status).toBe(403);
 
-    db.query.mockRejectedValueOnce(new Error('DB failure'));
+    mockClient.query
+      .mockResolvedValueOnce({}) // BEGIN
+      .mockRejectedValueOnce(new Error('DB failure'))
+      .mockResolvedValueOnce({}); // ROLLBACK
     expect((await request(app).post('/auth/refresh').send({ refreshToken: 'err' })).status).toBe(500);
+    expect(mockClient.release).toHaveBeenCalledTimes(4);
 
     // /auth/logout DB 500 & /auth/me DB 500
     db.query.mockRejectedValueOnce(new Error('DB failure'));

@@ -1,6 +1,20 @@
 'use strict';
 
-jest.mock('../db', () => ({ query: jest.fn() }));
+const mockSendMail = jest.fn();
+const mockClient = {
+  query: jest.fn(),
+  release: jest.fn(),
+};
+
+jest.mock('../db', () => ({
+  query: jest.fn(),
+  connect: jest.fn(),
+}));
+jest.mock('nodemailer', () => ({
+  createTransport: jest.fn(() => ({
+    sendMail: mockSendMail,
+  })),
+}));
 
 const request = require('supertest');
 const bcrypt = require('bcryptjs');
@@ -11,6 +25,11 @@ const { BASE_COORDS, makeToken } = require('./helpers/testUtils');
 
 beforeEach(() => {
   db.query.mockReset();
+  db.connect.mockReset();
+  mockClient.query.mockReset();
+  mockClient.release.mockReset();
+  db.connect.mockResolvedValue(mockClient);
+  mockSendMail.mockReset();
 });
 
 describe('Integration Flows (Mocked PostgreSQL, Real Express + Supertest)', () => {
@@ -154,9 +173,11 @@ describe('Integration Flows (Mocked PostgreSQL, Real Express + Supertest)', () =
   });
 
   test('FLOW-04 (adapted INT-05): Logout revokes refresh token -> subsequent /auth/refresh returns 403', async () => {
-    db.query
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] });
+    db.query.mockResolvedValueOnce({ rows: [] });
+    mockClient.query
+      .mockResolvedValueOnce({}) // BEGIN
+      .mockResolvedValueOnce({ rows: [] }) // atomic UPDATE returns 0 rows
+      .mockResolvedValueOnce({}); // ROLLBACK
 
     const logoutRes = await request(app)
       .post('/auth/logout')
@@ -167,6 +188,58 @@ describe('Integration Flows (Mocked PostgreSQL, Real Express + Supertest)', () =
       .post('/auth/refresh')
       .send({ refreshToken: 'test-refresh-token' });
     expect(refreshRes.status).toBe(403);
+    expect(mockClient.release).toHaveBeenCalledTimes(1);
+  });
+
+  test('FLOW-07 (security regression): Complete recovery flow issues single-use resetToken, rotates password, and blocks replay', async () => {
+    db.query
+      // forgot-password
+      .mockResolvedValueOnce({ rows: [{ id_usuario: 14 }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] });
+    mockSendMail.mockResolvedValueOnce({ messageId: 'msg-flow-7' });
+
+    const forgotRes = await request(app)
+      .post('/auth/forgot-password')
+      .send({ email: 'recovery@example.com' });
+    expect(forgotRes.status).toBe(200);
+    const otpCode = db.query.mock.calls[2][1][1];
+
+    db.query
+      // verify-code
+      .mockResolvedValueOnce({ rows: [{ id_usuario: 14 }] })
+      .mockResolvedValueOnce({
+        rows: [{ code: otpCode, expires_at: new Date(Date.now() + 60000).toISOString() }],
+      });
+
+    const verifyRes = await request(app)
+      .post('/auth/verify-code')
+      .send({ email: 'recovery@example.com', code: otpCode });
+    expect(verifyRes.status).toBe(200);
+    const { resetToken } = verifyRes.body;
+    expect(resetToken).toBeDefined();
+
+    mockClient.query
+      .mockResolvedValueOnce({}) // BEGIN #1
+      .mockResolvedValueOnce({ rows: [{ id_usuario: 14 }] })
+      .mockResolvedValueOnce({ rows: [{ id_usuario: 14, email: 'recovery@example.com' }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({}) // COMMIT #1
+      .mockResolvedValueOnce({}) // BEGIN #2 (replay)
+      .mockResolvedValueOnce({ rows: [] }) // 0 rows updated
+      .mockResolvedValueOnce({}); // ROLLBACK #2
+
+    const resetRes = await request(app)
+      .post('/auth/reset-password')
+      .send({ resetToken, password: 'UpdatedPassword99' });
+    expect(resetRes.status).toBe(200);
+
+    const replayRes = await request(app)
+      .post('/auth/reset-password')
+      .send({ resetToken, password: 'UpdatedPassword99' });
+    expect(replayRes.status).toBe(401);
+    expect(mockClient.release).toHaveBeenCalledTimes(2);
   });
 
   test('FLOW-05 (recovered INT-07): Bulk offline sync of 3 detections', async () => {
