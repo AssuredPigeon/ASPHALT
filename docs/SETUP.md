@@ -73,7 +73,11 @@ npm install
 
 ## 4. Database Initialization & Street Seeding
 
-> **Reproducibility Limitation:** A complete from-scratch database installation cannot yet be guaranteed automatically because the original PostgreSQL + PostGIS DDL schema (`CREATE TABLE` / `CREATE EXTENSION` statements) is not currently versioned in this repository. Before running the backend or seeding scripts, you must manually provision the tables and PostGIS extension described in [DATABASE.md](DATABASE.md) (or import a structural schema export).
+> **Reproducibility Limitation:** A complete from-scratch database installation cannot yet be guaranteed automatically because the original PostgreSQL + PostGIS DDL schema (`CREATE TABLE` / `CREATE EXTENSION` statements) is not currently versioned in this repository. Before running the backend or seeding scripts, you must manually provision the tables and PostGIS extension described in [DATABASE.md](DATABASE.md) (or import a structural schema export) and apply the versioned auth-recovery migration:
+>
+> ```bash
+> psql "$DATABASE_URL" -f database/migrations/001_password_reset_jti.sql
+> ```
 
 Once the schema exists and `backend/.env` is configured, seed surface types and import OpenStreetMap street geometries for Tijuana and Tecate.
 

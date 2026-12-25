@@ -4,8 +4,8 @@
 
 | Layer | Status | Scope & Notes |
 | :--- | :--- | :--- |
-| **Backend REST API & Middleware** | **Implemented and verified** | **11 Jest + Supertest suites (`105` tests)** exercising Express `backend/app.js`, auth/recovery security, SSL pool configuration, rate limiting, and middleware with mocked PostgreSQL (`pg`), Google OAuth, and Nodemailer |
-| **Mobile Frontend (`jest-expo`)** | **Planned** | Root `package.json` defines `npm run lint` (`expo lint`) only; `app/(tabs)/index.web.tsx` TypeScript error (`TS2739`) remains to be resolved |
+| **Backend REST API, Middleware & Auth Coordinator** | **Implemented and verified** | **12 Jest + Supertest suites (`111` tests)** exercising Express `backend/app.js`, persistent `jti`-bound password recovery, atomic refresh rotation, mobile refresh coordinator state machine, SSL pool configuration, and rate limiting with mocked PostgreSQL (`pg`), Google OAuth, and Nodemailer |
+| **Frontend Static Checks (TypeScript & Lint)** | **Partially verified** | `npx tsc --noEmit` passes with **`0` errors** after fixing `app/(tabs)/index.web.tsx`; `npm run lint` reports `0` errors across all auth/session files and **1 pre-existing error** (`react/display-name` in `components/map/AsphaltMap.tsx:106`) plus `26` hook/unused-var warnings; full React Native UI component suites (`jest-expo`) remain planned |
 | **Live PostgreSQL + PostGIS Integration** | **Planned** | Current backend tests mock `db.query`; real PostGIS spatial engine execution requires a live PostgreSQL+PostGIS container (e.g., Docker Compose) |
 | **GitHub Actions CI** | **Planned** | Automated PR pipeline to be added after frontend tests and TypeScript fixes |
 
@@ -36,10 +36,10 @@ Dev dependencies in `backend/package.json`:
 cd backend
 npm ci
 
-# Run all 11 suites (105 tests)
+# Run all 12 suites (111 tests)
 npm test
 
-# Run unit/route suites only (10 suites, 98 tests)
+# Run unit/route suites only (11 suites, 104 tests)
 npm run test:unit
 
 # Run mocked multi-step integration flows (1 suite, 7 tests)
@@ -53,22 +53,23 @@ npm run test:coverage
 
 ## 4. Verified Suite Inventory & Coverage
 
-Verified via `jest --json`, `jest --runInBand --detectOpenHandles`, and parallel `jest --coverage` (all `11` suites, `105` passed, `0` failed, `0` skipped):
+Verified via `jest --json`, `jest --runInBand --detectOpenHandles`, and parallel `jest --coverage` (all `12` suites, `111` passed, `0` failed, `0` skipped):
 
 | Suite File | Type | Tests | Covered Components |
 | :--- | :--- | :---: | :--- |
-| `backend/tests/auth.test.js` | Unit / Route | 33 | `utils/jwt.js` (access, refresh, `password_reset` JWTs), `authMiddleware.js`, `/auth/register`, `/login`, `/google`, `/forgot-password`, `/verify-code`, `/reset-password` (transactions + replay checks), `/refresh` (atomic rotation), `/logout`, `/me` |
+| `backend/tests/auth.test.js` | Unit / Route | 33 | `utils/jwt.js`, `authMiddleware.js`, `/auth/*` including `reset_jti` persistence, capped OTP TTL, concurrent replay rollbacks, atomic `/refresh` rotation |
 | `backend/tests/anomalias.test.js` | Unit / Route | 18 | `/api/anomalias` creation, 10 m spatial deduplication, `/bulk`, `/viewport`, `/nearby`, `/:id`, `/:id/validate`, `/:id/resolve`, `/report`, malformed JSON `400` |
 | `backend/tests/users.test.js` | Unit / Route | 9 | `/api/users/profile` (`GET`/`PUT`), `/stats`, paginated `/contributions` |
 | `backend/tests/alertas.test.js` | Unit / Route | 8 | `premiumMiddleware.js`, `/api/alertas/check` (`200 m` standard vs `500 m` `nivel >= 2`), `/log` |
 | `backend/tests/gamificacion.test.js` | Unit / Route | 7 | `/api/gamificacion/badges`, `/check-badges` thresholds, `/ranking`, `/points` |
-| `backend/tests/integration.flows.test.js` | Integration (Mocked DB) | 7 | Multi-step flows: Register→Login→`/me`→Anomaly; Create→Detail→Nearby; 3-user Consensus→Resolve; Logout→Refresh fail; Bulk sync; Failed login recovery; Full OTP→`resetToken`→Reset→Replay rejected |
+| `backend/tests/integration.flows.test.js` | Integration (Mocked DB) | 7 | Stateful multi-step flows including end-to-end recovery → old-session revocation → old-password rejection (`401`) → new-password login (`200`) + rollback check |
+| `backend/tests/mobileRefreshCoordinator.test.js` | Unit | 6 | `services/authRefreshCoordinator.js` shared promise mutex, transient network/`5xx`/`429` token preservation, definitive `401`/`403` wipe, logout/newer-login epoch races, loop guards |
 | `backend/tests/calles.test.js` | Unit / Route | 6 | `/api/calles/viewport` GeoJSON & `ST_Simplify`, `/:id/estado`, `/ranking/peores`, `/:id/recalcular`, `/:id/superficie` |
 | `backend/tests/vehiculos.test.js` | Unit / Route | 6 | `/api/vehiculos` CRUD & user ownership checks |
 | `backend/tests/viajes.test.js` | Unit / Route | 5 | `/api/viajes` start, active trip conflict, end, list, detail |
 | `backend/tests/dbConfig.test.js` | Unit | 4 | `utils/dbConfig.js` TLS defaults, `sslmode` stripping, `DATABASE_CA_CERT`, local/prod guards |
 | `backend/tests/rateLimit.test.js` | Integration (Mocked DB) | 2 | `middleware/rateLimitMiddleware.js` throttling (`429`) on `/auth/login` and `/auth/forgot-password` |
-| **Total** | **11 Suites** | **105** | **105 passed, 0 failed, 0 skipped** |
+| **Total** | **12 Suites** | **111** | **111 passed, 0 failed, 0 skipped** |
 
 ### Coverage Scope & Results
 
@@ -76,14 +77,14 @@ Verified via `jest --json`, `jest --runInBand --detectOpenHandles`, and parallel
 
 | File | % Statements | % Branches | % Functions | % Lines |
 | :--- | :---: | :---: | :---: | :---: |
-| **All files** | **99.61%** | **92.92%** | **100.00%** | **99.60%** |
+| **All files** | **99.62%** | **93.33%** | **100.00%** | **99.62%** |
 | `backend/app.js` | 95.83% | 50.00% | 100.00% | 95.83% |
 | `backend/middleware/authMiddleware.js` | 100.00% | 100.00% | 100.00% | 100.00% |
 | `backend/middleware/premiumMiddleware.js` | 100.00% | 100.00% | 100.00% | 100.00% |
 | `backend/middleware/rateLimitMiddleware.js` | 100.00% | 80.00% | 100.00% | 100.00% |
 | `backend/utils/dbConfig.js` | 100.00% | 89.47% | 100.00% | 100.00% |
 | `backend/utils/jwt.js` | 100.00% | 100.00% | 100.00% | 100.00% |
-| `backend/routes/auth.routes.js` | 100.00% | 88.03% | 100.00% | 100.00% |
+| `backend/routes/auth.routes.js` | 100.00% | 88.97% | 100.00% | 100.00% |
 | `backend/routes/anomalias.routes.js` | 98.69% | 98.57% | 100.00% | 98.69% |
 | `backend/routes/viajes.routes.js` | 100.00% | 93.75% | 100.00% | 100.00% |
 | `backend/routes/calles.routes.js` | 100.00% | 100.00% | 100.00% | 100.00% |

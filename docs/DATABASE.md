@@ -13,7 +13,7 @@ Accordingly, the tables, columns, and spatial operations documented below are **
 ## Database Engine & Extensions
 
 - **Engine:** PostgreSQL (hosted on Supabase during development).
-- **Driver:** `pg` (`Pool` in `backend/db.js`, using `DATABASE_URL` and `ssl: { rejectUnauthorized: false }`).
+- **Driver:** `pg` (`Pool` in `backend/db.js`, built via `backend/utils/dbConfig.js` with `DATABASE_URL` and strict TLS certificate verification by default).
 - **Required Extension:** **PostGIS** (`CREATE EXTENSION IF NOT EXISTS postgis;`).
 - **Spatial Reference System:** WGS 84 (`SRID 4326`), using both `geometry(LineString, 4326)` *(inferred exact subtype from `SRID=4326;LINESTRING(...)` inserts)* for street geometries and `::geography` casts for accurate meter-based distance checks.
 
@@ -26,7 +26,7 @@ Accordingly, the tables, columns, and spatial operations documented below are **
 | :--- | :--- | :--- |
 | `usuarios` | `id_usuario`, `email`, `password_hash`, `nombre`, `username`, `nivel`, `puntos`, `fecha_registro`, `avatar_url` | `id_usuario` *(inferred PK)*; `email` and `username` *(inferred UNIQUE)*; `password_hash` and `avatar_url` nullable; `premiumMiddleware` checks `nivel >= 2` |
 | `refresh_tokens` | `token`, `id_usuario`, `expires_at`, `revoked` | `id_usuario` *(logical ref → `usuarios`)*; `revoked` boolean queried with `revoked = FALSE` |
-| `password_resets` | `id_usuario`, `code`, `expires_at`, `used`, `created_at` | `id_usuario` *(logical ref → `usuarios`)*; `used` boolean queried with `used = FALSE` |
+| `password_resets` | `id_usuario`, `code`, `expires_at`, `used`, `created_at` *(+ migration: `reset_jti`, `reset_token_expires_at`)* | `id_usuario` *(logical ref → `usuarios`)*; `used` boolean queried with `used = FALSE`; `reset_jti` and `reset_token_expires_at` proposed via `database/migrations/001_password_reset_jti.sql` |
 | `usuarios_auth_providers` | `id_usuario`, `provider`, `provider_user_id` | `id_usuario` *(logical ref → `usuarios`)*; links OAuth `sub` IDs (`provider = 'google'`) |
 
 ### 2. Vehicles, Trips & Statistics
@@ -76,9 +76,27 @@ Accordingly, the tables, columns, and spatial operations documented below are **
 
 ---
 
-## Reproducibility Status
+## Reproducibility & Pending Migrations
 
-Because no PostgreSQL DDL initialization file is currently checked into the repository, database setup today cannot be reproduced automatically from scratch without manually provisioning the tables above (or importing an exported Supabase schema). Once tables exist, populate surface types and OSM streets via:
+Because no base PostgreSQL DDL initialization file is currently checked into the repository, database setup today cannot be reproduced automatically from scratch without manually provisioning the tables above (or importing an exported Supabase schema).
+
+### Proposed SQL Migration (`database/migrations/001_password_reset_jti.sql`)
+
+To persistently bind temporary password recovery authorization tokens (`jti`) and capped expiration timestamps (`LEAST(expires_at, NOW() + 10m)`) to the exact verified OTP row without assuming unverified primary-key or foreign-key constraints, apply the following non-destructive migration against PostgreSQL before running the recovery endpoints:
+
+```sql
+ALTER TABLE IF EXISTS password_resets
+  ADD COLUMN IF NOT EXISTS reset_jti VARCHAR(64),
+  ADD COLUMN IF NOT EXISTS reset_token_expires_at TIMESTAMPTZ;
+
+CREATE INDEX IF NOT EXISTS idx_password_resets_user_active_jti
+  ON password_resets (id_usuario, reset_jti)
+  WHERE used = FALSE;
+```
+
+*(Note: this migration is versioned in the repository and has **not** been executed against remote Supabase.)*
+
+Once tables and the migration exist, populate surface types and OSM streets via:
 
 ```bash
 node backend/scripts/seed-tipos-superficie.js

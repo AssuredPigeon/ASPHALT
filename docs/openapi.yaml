@@ -485,7 +485,11 @@ paths:
       operationId: postAuthVerifyCode
       security: []
       tags: [Auth]
-      summary: Verify a 6-digit password reset OTP code and issue a short-lived resetToken
+      summary: Verify a 6-digit password reset OTP code and bind a capped single-use resetToken
+      description: >
+        Verifies the active OTP in `password_resets`, persists a fresh `reset_jti` and
+        capped `reset_token_expires_at` (`<= min(10 min, remaining OTP expiry)`), and returns
+        a temporary single-purpose `resetToken`. Requires migration `database/migrations/001_password_reset_jti.sql`.
       requestBody:
         required: true
         content:
@@ -503,7 +507,7 @@ paths:
                   example: "482910"
       responses:
         '200':
-          description: Code is valid; returns temporary single-purpose resetToken (10m expiry)
+          description: Code is valid; returns bound single-purpose resetToken (capped at <= 10m and remaining OTP lifetime)
           content:
             application/json:
               schema:
@@ -529,7 +533,12 @@ paths:
       operationId: postAuthResetPassword
       security: []
       tags: [Auth]
-      summary: Update user password with a verified single-use resetToken and revoke active refresh tokens
+      summary: Update user password atomically using a jti-bound resetToken and revoke active refresh tokens
+      description: >
+        Verifies the `resetToken` JWT (`purpose: password_reset`) and atomically matches and consumes
+        `(id_usuario, reset_jti)` in `password_resets` (`used = TRUE`, checking both `expires_at` and
+        `reset_token_expires_at`) inside a PostgreSQL transaction alongside password hash update and
+        active `refresh_tokens` revocation.
       requestBody:
         required: true
         content:

@@ -65,19 +65,19 @@ Verifies a Google `id_token` via `google-auth-library` (`GOOGLE_CLIENT_ID`), cre
 - **Responses:** `200 OK` (same shape as `/auth/login`), `400 Bad Request` (`"Token de Google requerido"`), `401 Unauthorized` (`{ "message": "Token de Google inválido" }`), `429`.
 
 ### `POST /auth/forgot-password`
-Marks any prior unused OTP rows for the user as `used = TRUE`, generates a cryptographically random 6-digit OTP (`crypto.randomInt`, `100000–999999`, 15-minute expiry in `password_resets`), and sends it via Gmail SMTP (`nodemailer`).
+Inside a PostgreSQL transaction, marks any prior unused OTP rows for the user as `used = TRUE`, generates a cryptographically random 6-digit OTP (`crypto.randomInt`, `100000–999999`, 15-minute expiry in `password_resets`), and sends it via Gmail SMTP (`nodemailer`).
 - **Body:** `{ "email": "driver@example.com" }`
 - **Responses:** `200 OK` (`{ "message": "Código enviado correctamente" }`), `400` (`"Correo electrónico inválido"`), `404 Not Found` (`{ "message": "Correo no registrado" }`), `429`, `500`.
 
 ### `POST /auth/verify-code`
-Validates the latest unused OTP in `password_resets` for the user and returns a short-lived (`10m` max), single-purpose `resetToken` (kept in memory on the mobile client, never stored in URL params).
+Locks and validates the latest unused OTP in `password_resets` (`SELECT ... FOR UPDATE`), binds a fresh UUID `reset_jti` and capped expiration (`min(10 min, remaining OTP expiry)`) onto that exact row, and returns a single-purpose `resetToken` (kept in memory on the mobile client, never stored in URL params).
 - **Body:** `{ "email": "driver@example.com", "code": "482910" }`
 - **Responses:** `200 OK` (`{ "message": "Código válido", "resetToken": "<recovery_jwt>" }`), `400` (`"Código inválido"` / `"Código expirado"` / missing fields), `404`, `429`, `500`.
 
 ### `POST /auth/reset-password`
-Verifies the temporary `resetToken` (`purpose: "password_reset"`), enforces the password policy (`>= 8` chars, letter, digit, no spaces), and inside a single PostgreSQL transaction consumes the active `password_resets` row (`used = TRUE`), updates `usuarios.password_hash`, and revokes active `refresh_tokens` for that user.
+Verifies the temporary `resetToken` (`purpose: "password_reset"`), enforces the password policy (`>= 8` chars, letter, digit, no spaces), and inside a single PostgreSQL transaction atomically matches and consumes the bound `(id_usuario, reset_jti)` row in `password_resets` (`used = TRUE` while both `expires_at > NOW()` and `reset_token_expires_at > NOW()`), updates `usuarios.password_hash`, and revokes active `refresh_tokens` for that user.
 - **Body:** `{ "resetToken": "<recovery_jwt>", "password": "NewPassword123" }` *(optional `email` validated if supplied)*
-- **Responses:** `200 OK` (`{ "message": "Contraseña actualizada correctamente" }`), `400` (password policy), `401` (missing, expired, wrong-purpose, or already-consumed recovery authorization), `403` (mismatched optional `email`), `404`, `429`, `500`.
+- **Responses:** `200 OK` (`{ "message": "Contraseña actualizada correctamente" }`), `400` (password policy), `401` (missing, expired, wrong-purpose, superseded, or already-consumed recovery authorization), `403` (mismatched optional `email`), `404`, `429`, `500`.
 
 ### `POST /auth/refresh`
 Atomically rotates a valid, non-revoked, non-expired `refreshToken` inside a PostgreSQL transaction (`UPDATE ... SET revoked = TRUE ... RETURNING id_usuario` + `INSERT INTO refresh_tokens`) and returns both a fresh `accessToken` and rotated `refreshToken`.
