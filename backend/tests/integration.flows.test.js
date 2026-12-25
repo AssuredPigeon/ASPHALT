@@ -10,7 +10,7 @@ const db = require('../db');
 const { BASE_COORDS, makeToken } = require('./helpers/testUtils');
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  db.query.mockReset();
 });
 
 describe('Integration Flows (Mocked PostgreSQL, Real Express + Supertest)', () => {

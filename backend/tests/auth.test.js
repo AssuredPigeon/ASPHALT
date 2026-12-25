@@ -24,7 +24,9 @@ const { generateAccessToken, generateRefreshToken } = require('../utils/jwt');
 const { makeToken } = require('./helpers/testUtils');
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  db.query.mockReset();
+  mockVerifyIdToken.mockReset();
+  mockSendMail.mockReset();
 });
 
 describe('JWT Utilities & authMiddleware', () => {

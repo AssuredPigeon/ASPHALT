@@ -8,7 +8,7 @@ const db = require('../db');
 const { makeToken } = require('./helpers/testUtils');
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  db.query.mockReset();
 });
 
 describe('Streets Geospatial Endpoints (/api/calles)', () => {

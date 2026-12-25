@@ -8,7 +8,7 @@ const db = require('../db');
 const { BASE_COORDS, makeToken } = require('./helpers/testUtils');
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  db.query.mockReset();
 });
 
 describe('POST /api/anomalias (API-03, API-04, deduplication & consensus)', () => {
