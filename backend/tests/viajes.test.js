@@ -110,4 +110,29 @@ describe('Trips Lifecycle (/api/viajes)', () => {
       .set('Authorization', `Bearer ${token}`);
     expect(detailMissing.status).toBe(404);
   });
+
+  test('covers active/detail trip found and 500 DB error branches', async () => {
+    const token = makeToken();
+
+    db.query.mockResolvedValueOnce({ rows: [{ id_viaje: 12, marca: 'Nissan', fin_timestamp: null }] });
+    const active = await request(app).get('/api/viajes/active').set('Authorization', `Bearer ${token}`);
+    expect(active.status).toBe(200);
+    expect(active.body.viaje.id_viaje).toBe(12);
+
+    db.query.mockResolvedValueOnce({ rows: [{ id_viaje: 12, marca: 'Nissan', baches_detectados: 2 }] });
+    const detail = await request(app).get('/api/viajes/12').set('Authorization', `Bearer ${token}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body.viaje.baches_detectados).toBe(2);
+
+    for (const reqPromise of [
+      request(app).post('/api/viajes').set('Authorization', `Bearer ${token}`).send({ id_vehiculo: 3 }),
+      request(app).put('/api/viajes/12/end').set('Authorization', `Bearer ${token}`).send({ distancia_km: 1 }),
+      request(app).get('/api/viajes/active').set('Authorization', `Bearer ${token}`),
+      request(app).get('/api/viajes').set('Authorization', `Bearer ${token}`),
+      request(app).get('/api/viajes/12').set('Authorization', `Bearer ${token}`),
+    ]) {
+      db.query.mockRejectedValueOnce(new Error('DB failure'));
+      expect((await reqPromise).status).toBe(500);
+    }
+  });
 });

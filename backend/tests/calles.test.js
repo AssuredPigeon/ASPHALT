@@ -126,4 +126,37 @@ describe('Streets Geospatial Endpoints (/api/calles)', () => {
       .set('Authorization', `Bearer ${token}`);
     expect(noSurface.status).toBe(404);
   });
+
+  test('covers non-simplified viewport, valid estado/superficie responses, and 500 error branches', async () => {
+    const token = makeToken();
+
+    db.query.mockResolvedValueOnce({ rows: [] });
+    const okNoSimplify = await request(app)
+      .get('/api/calles/viewport')
+      .set('Authorization', `Bearer ${token}`)
+      .query({ south: 32.5, north: 32.55, west: -117.05, east: -117.0 });
+    expect(okNoSimplify.status).toBe(200);
+    expect(db.query.mock.calls[0][0]).not.toMatch(/ST_Simplify/i);
+
+    db.query.mockResolvedValueOnce({ rows: [{ id_calle: 10, indice_calidad: 85, calle_nombre: 'Av. Revolución' }] });
+    const okEstado = await request(app).get('/api/calles/10/estado').set('Authorization', `Bearer ${token}`);
+    expect(okEstado.status).toBe(200);
+    expect(okEstado.body.estado.indice_calidad).toBe(85);
+
+    db.query.mockResolvedValueOnce({ rows: [{ id_calle: 10, nombre: 'Av. Revolución', tipo_superficie: 'Asfalto' }] });
+    const okSurface = await request(app).get('/api/calles/10/superficie').set('Authorization', `Bearer ${token}`);
+    expect(okSurface.status).toBe(200);
+    expect(okSurface.body.calle.tipo_superficie).toBe('Asfalto');
+
+    for (const reqPromise of [
+      request(app).get('/api/calles/viewport').set('Authorization', `Bearer ${token}`).query({ south: 1, north: 2, west: 1, east: 2 }),
+      request(app).get('/api/calles/10/estado').set('Authorization', `Bearer ${token}`),
+      request(app).get('/api/calles/ranking/peores').set('Authorization', `Bearer ${token}`),
+      request(app).post('/api/calles/10/recalcular').set('Authorization', `Bearer ${token}`),
+      request(app).get('/api/calles/10/superficie').set('Authorization', `Bearer ${token}`),
+    ]) {
+      db.query.mockRejectedValueOnce(new Error('DB failure'));
+      expect((await reqPromise).status).toBe(500);
+    }
+  });
 });

@@ -308,4 +308,88 @@ describe('Validate, Resolve & Manual Report (API-06, API-11, API-13)', () => {
 
     expect(res.status).toBe(400);
   });
+
+  test('covers severo/leve confidence mapping, 404 validate/resolve, report 400/fallback, and 500 error branches', async () => {
+    const token = makeToken();
+
+    // severo -> confidence 60, empty calles -> id_calle 1
+    db.query
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ id_anomalia: 200, confianza: 60 }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] });
+    const sevRes = await request(app)
+      .post('/api/anomalias')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ latitud: BASE_COORDS.lat, longitud: BASE_COORDS.lng, id_tipo: 1, severidad: 'severo' });
+    expect(sevRes.status).toBe(201);
+    expect(db.query.mock.calls[2][1][2]).toBe(60);
+
+    // POST / DB 500
+    db.query.mockRejectedValueOnce(new Error('DB failure'));
+    expect((await request(app).post('/api/anomalias').set('Authorization', `Bearer ${token}`).send({ latitud: 32.5, longitud: -117.0, id_tipo: 1 })).status).toBe(500);
+
+    // POST /bulk with id_viaje and DB item failure
+    db.query
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ id_calle: 5 }] })
+      .mockResolvedValueOnce({ rows: [{ id_anomalia: 300 }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] }) // estadisticas_viaje update
+      .mockRejectedValueOnce(new Error('Item query fail')) // item 2 fails
+      .mockResolvedValueOnce({ rows: [] }); // final user stats
+    const bulkRes = await request(app)
+      .post('/api/anomalias/bulk')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        id_viaje: 9,
+        detecciones: [
+          { latitud: 32.5, longitud: -117.0, id_tipo: 1, severidad: 'leve' },
+          { latitud: 32.51, longitud: -117.01, id_tipo: 1 },
+        ],
+      });
+    expect(bulkRes.status).toBe(201);
+    expect(bulkRes.body.nuevas).toBe(1);
+    expect(bulkRes.body.errores).toBe(1);
+
+    // 404 on validate & resolve
+    db.query.mockResolvedValueOnce({ rows: [] });
+    expect((await request(app).post('/api/anomalias/999/validate').set('Authorization', `Bearer ${token}`)).status).toBe(404);
+
+    db.query.mockResolvedValueOnce({ rows: [] });
+    expect((await request(app).post('/api/anomalias/999/resolve').set('Authorization', `Bearer ${token}`)).status).toBe(404);
+
+    // report 400 & fallback id_calle=1
+    expect((await request(app).post('/api/anomalias/report').set('Authorization', `Bearer ${token}`).send({ latitud: 32.5 })).status).toBe(400);
+
+    db.query
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ id_anomalia: 301, id_calle: 1, confianza: 40 }] })
+      .mockResolvedValueOnce({ rows: [] });
+    const repOk = await request(app)
+      .post('/api/anomalias/report')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ latitud: 32.5, longitud: -117.0, id_tipo: 1 });
+    expect(repOk.status).toBe(201);
+
+    // 500 errors on viewport, nearby, :id, validate, resolve, report
+    db.query.mockRejectedValueOnce(new Error('DB failure'));
+    expect((await request(app).get('/api/anomalias/viewport').set('Authorization', `Bearer ${token}`).query({ lat_min: 1, lat_max: 2, lng_min: 1, lng_max: 2 })).status).toBe(500);
+
+    db.query.mockRejectedValueOnce(new Error('DB failure'));
+    expect((await request(app).get('/api/anomalias/nearby').set('Authorization', `Bearer ${token}`).query({ lat: 32.5, lng: -117.0 })).status).toBe(500);
+
+    db.query.mockRejectedValueOnce(new Error('DB failure'));
+    expect((await request(app).get('/api/anomalias/5').set('Authorization', `Bearer ${token}`)).status).toBe(500);
+
+    db.query.mockRejectedValueOnce(new Error('DB failure'));
+    expect((await request(app).post('/api/anomalias/5/validate').set('Authorization', `Bearer ${token}`)).status).toBe(500);
+
+    db.query.mockRejectedValueOnce(new Error('DB failure'));
+    expect((await request(app).post('/api/anomalias/5/resolve').set('Authorization', `Bearer ${token}`)).status).toBe(500);
+
+    db.query.mockRejectedValueOnce(new Error('DB failure'));
+    expect((await request(app).post('/api/anomalias/report').set('Authorization', `Bearer ${token}`).send({ latitud: 32.5, longitud: -117.0, id_tipo: 1 })).status).toBe(500);
+  });
 });

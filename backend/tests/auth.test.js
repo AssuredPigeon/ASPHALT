@@ -324,4 +324,66 @@ describe('Refresh, Logout & /auth/me', () => {
     const missing = await request(app).get('/auth/me').set('Authorization', `Bearer ${token}`);
     expect(missing.status).toBe(404);
   });
+
+  test('covers existing Google user, DB error branches, and expired/invalid OTP cases', async () => {
+    // Existing Google user with existing provider
+    mockVerifyIdToken.mockResolvedValueOnce({
+      getPayload: () => ({ email: 'existing.g@example.com', name: 'Existing', sub: 'sub-existing' }),
+    });
+    db.query
+      .mockResolvedValueOnce({ rows: [{ id_usuario: 33, email: 'existing.g@example.com', nombre: 'Existing', nivel: 1, puntos: 0 }] })
+      .mockResolvedValueOnce({ rows: [{ id_usuario: 33, provider: 'google' }] })
+      .mockResolvedValueOnce({ rows: [] });
+
+    const gRes = await request(app).post('/auth/google').send({ id_token: 'ok' });
+    expect(gRes.status).toBe(200);
+    expect(gRes.body.user.id_usuario).toBe(33);
+
+    // /auth/login DB 500
+    db.query.mockRejectedValueOnce(new Error('DB failure'));
+    expect((await request(app).post('/auth/login').send({ email: 'a@b.com', password: '123' })).status).toBe(500);
+
+    // /auth/forgot-password SMTP 500
+    db.query
+      .mockResolvedValueOnce({ rows: [{ id_usuario: 9 }] })
+      .mockResolvedValueOnce({ rows: [] });
+    mockSendMail.mockRejectedValueOnce(new Error('SMTP down'));
+    expect((await request(app).post('/auth/forgot-password').send({ email: 'driver@example.com' })).status).toBe(500);
+
+    // /auth/verify-code user not found (404), invalid code (400), DB 500
+    db.query.mockResolvedValueOnce({ rows: [] });
+    expect((await request(app).post('/auth/verify-code').send({ email: 'no@example.com', code: '111111' })).status).toBe(404);
+
+    db.query
+      .mockResolvedValueOnce({ rows: [{ id_usuario: 9 }] })
+      .mockResolvedValueOnce({ rows: [] });
+    expect((await request(app).post('/auth/verify-code').send({ email: 'driver@example.com', code: '000000' })).status).toBe(400);
+
+    db.query.mockRejectedValueOnce(new Error('DB failure'));
+    expect((await request(app).post('/auth/verify-code').send({ email: 'driver@example.com', code: '000000' })).status).toBe(500);
+
+    // /auth/reset-password 404 & 500
+    db.query.mockResolvedValueOnce({ rows: [] });
+    expect((await request(app).post('/auth/reset-password').send({ email: 'no@example.com', password: '123' })).status).toBe(404);
+
+    db.query.mockRejectedValueOnce(new Error('DB failure'));
+    expect((await request(app).post('/auth/reset-password').send({ email: 'driver@example.com', password: '123' })).status).toBe(500);
+
+    // /auth/refresh expired (403) & DB 500
+    db.query.mockResolvedValueOnce({
+      rows: [{ id_usuario: 1, token: 'exp', expires_at: new Date(Date.now() - 60000).toISOString() }],
+    });
+    expect((await request(app).post('/auth/refresh').send({ refreshToken: 'exp' })).status).toBe(403);
+
+    db.query.mockRejectedValueOnce(new Error('DB failure'));
+    expect((await request(app).post('/auth/refresh').send({ refreshToken: 'err' })).status).toBe(500);
+
+    // /auth/logout DB 500 & /auth/me DB 500
+    db.query.mockRejectedValueOnce(new Error('DB failure'));
+    expect((await request(app).post('/auth/logout').send({ refreshToken: 'err' })).status).toBe(500);
+
+    const token = makeToken({ id_usuario: 1 });
+    db.query.mockRejectedValueOnce(new Error('DB failure'));
+    expect((await request(app).get('/auth/me').set('Authorization', `Bearer ${token}`)).status).toBe(500);
+  });
 });
