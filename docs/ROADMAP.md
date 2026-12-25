@@ -8,7 +8,7 @@ This roadmap tracks verified bugs/inconsistencies found during codebase audit al
 
 - [ ] **Fix TypeScript Web Error:** Pass `isDriving={false}` and `onInitiateDriving={() => {}}` (or adapt web fallback) in `app/(tabs)/index.web.tsx`.
 - [ ] **Fix `benchmark-calles.js` Runtime Error:** Remove stray `lis` identifier on line 150 (`benchmark(); lis`).
-- [ ] **Fix Google OAuth Client Key Mismatch:** Update `app/(auth)/login.tsx` to destructure `accessToken` (matching `POST /auth/google` response) instead of `token`.
+- [x] **Fix Google OAuth Client Key Mismatch:** Updated `app/(auth)/login.tsx` to destructure `accessToken` (matching `POST /auth/google` response) instead of `token` and added backend missing-token/email guards.
 - [ ] **Fix `GET /api/calles/viewport` Duplicate Row Risk:** Use `DISTINCT ON (ec.id_calle)` or a lateral latest-row join on `estado_calle` so recalculating street quality never returns duplicate street polylines.
 - [ ] **Unify Anomaly Consensus Rules:**
   - Enforce distinct user counting (`COUNT(DISTINCT id_usuario)`) or unique user validation checks in `POST /api/anomalias`.
@@ -36,7 +36,7 @@ This roadmap tracks verified bugs/inconsistencies found during codebase audit al
 - [x] **Backend Express Decoupling & Automated Test Suite:** Extracted `backend/app.js` from server startup and added isolated Jest + Supertest suites across all 8 mounted REST modules (`9` suites, `87` tests with mocked PostgreSQL and external services; see [TESTING.md](TESTING.md)).
 - [ ] **PostgreSQL + PostGIS Schema & Docker Compose:** Export sanitized `database/schema.sql`, provide `docker-compose.yml` (`postgis/postgis` + Express API) and `.env.example` files for zero-dependency local onboarding and live PostGIS integration testing.
 - [ ] **Frontend Tests & GitHub Actions CI:** Add `jest-expo` + Testing Library suites for mobile components/sensors and configure `.github/workflows/ci.yml` (backend tests, TypeScript/ESLint checks, and OpenAPI lint).
-- [ ] **Security Hardening:** Move from `ssl: { rejectUnauthorized: false }` to verified CA configuration when applicable, add `express-rate-limit` on `/auth/*`, enforce password/email validation server-side on `/auth/register`, rotate refresh tokens on `/auth/refresh`, and require OTP/token verification on `/auth/reset-password`.
+- [x] **Security Hardening:** Configured TLS certificate verification by default (`backend/utils/dbConfig.js` with `DATABASE_CA_CERT` support and explicit local `DATABASE_SSL=false` guard), added configurable `express-rate-limit` on `/auth/*`, enforced email/password validation server-side on `/auth/register` and `/auth/reset-password`, implemented transactional `refreshToken` rotation with Axios `refreshPromise` mutex, and secured password recovery with `crypto.randomInt` OTP generation + single-use `resetToken` authorization (in-memory on client). *(Note: per-token `jti` persistence in PostgreSQL can be evaluated once the full database DDL is exported.)*
 - [ ] **Clean Root `package.json`:** Remove unused server dependencies (`express`, `pg`, `mysql2`, `bcryptjs`, `cors`, `dotenv`) from the Expo frontend `package.json`.
 
 ---

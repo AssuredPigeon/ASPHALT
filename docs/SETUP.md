@@ -42,7 +42,14 @@ DATABASE_URL=postgresql://postgres:YOUR_DB_PASSWORD@db.your-project-ref.supabase
 PORT=3000
 JWT_SECRET=replace_with_a_strong_random_secret
 JWT_EXPIRES=1h
+# Optional dedicated secret for password recovery tokens (falls back to HMAC-derived key from JWT_SECRET)
+# PASSWORD_RESET_SECRET=replace_with_another_random_secret
 GOOGLE_CLIENT_ID=your-web-client-id.apps.googleusercontent.com
+
+# PostgreSQL TLS configuration (certificate verification enabled by default for remote hosts)
+# DATABASE_CA_CERT="-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----"
+# For an isolated local PostgreSQL instance without TLS only (disallowed when NODE_ENV=production):
+# DATABASE_SSL=false
 
 # Optional — required for POST /auth/forgot-password
 EMAIL_USER=noreply.example@gmail.com

@@ -357,6 +357,8 @@ paths:
                   example: driver@example.com
                 password:
                   type: string
+                  minLength: 8
+                  description: Minimum 8 characters, at least one letter, one digit, and no whitespace.
                   example: ExamplePass123
       responses:
         '200':
@@ -366,11 +368,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
         '400':
-          description: Email already registered
+          description: Invalid email/password policy or email already registered
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Too many authentication requests
         '500':
           description: Server error
 
@@ -403,9 +407,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/AuthTokensResponse'
         '400':
-          description: Account registered via OAuth without local password
+          description: Missing fields or account registered via OAuth without local password
         '401':
           description: Invalid credentials
+        '429':
+          description: Too many authentication requests
         '500':
           description: Server error
 
@@ -433,15 +439,19 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuthTokensResponse'
+        '400':
+          description: Google ID token missing
         '401':
-          description: Invalid Google token
+          description: Invalid Google token or missing email claim
+        '429':
+          description: Too many authentication requests
 
   /auth/forgot-password:
     post:
       operationId: postAuthForgotPassword
       security: []
       tags: [Auth]
-      summary: Send a 6-digit password reset code by email
+      summary: Send a 6-digit password reset code by email (invalidates prior unused codes)
       requestBody:
         required: true
         content:
@@ -461,8 +471,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
+        '400':
+          description: Invalid email format
         '404':
           description: Email not registered
+        '429':
+          description: Too many recovery requests
         '500':
           description: Server or SMTP error
 
@@ -471,7 +485,7 @@ paths:
       operationId: postAuthVerifyCode
       security: []
       tags: [Auth]
-      summary: Verify a 6-digit password reset OTP code
+      summary: Verify a 6-digit password reset OTP code and issue a short-lived resetToken
       requestBody:
         required: true
         content:
@@ -489,15 +503,24 @@ paths:
                   example: "482910"
       responses:
         '200':
-          description: Code is valid
+          description: Code is valid; returns temporary single-purpose resetToken (10m expiry)
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MessageResponse'
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: Código válido
+                  resetToken:
+                    type: string
+                    example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.recovery.signature
         '400':
-          description: Invalid or expired code
+          description: Missing inputs, invalid code, or expired code
         '404':
           description: User not found
+        '429':
+          description: Too many recovery requests
         '500':
           description: Server error
 
@@ -506,31 +529,46 @@ paths:
       operationId: postAuthResetPassword
       security: []
       tags: [Auth]
-      summary: Update user password and mark reset codes as used
+      summary: Update user password with a verified single-use resetToken and revoke active refresh tokens
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [email, password]
+              required: [resetToken, password]
               properties:
+                resetToken:
+                  type: string
+                  description: Short-lived recovery JWT issued by /auth/verify-code
+                  example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.recovery.signature
+                password:
+                  type: string
+                  minLength: 8
+                  description: Minimum 8 characters, at least one letter, one digit, and no whitespace.
+                  example: NewPassword123
                 email:
                   type: string
                   format: email
+                  description: Optional sanity check matched against the resetToken subject's email
                   example: driver@example.com
-                password:
-                  type: string
-                  example: NewPassword123
       responses:
         '200':
-          description: Password updated
+          description: Password updated atomically and active sessions revoked
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
+        '400':
+          description: Password fails strength policy
+        '401':
+          description: Missing, expired, tampered, wrong-purpose, or already-consumed recovery authorization
+        '403':
+          description: Supplied optional email does not match resetToken subject
         '404':
           description: User not found
+        '429':
+          description: Too many recovery requests
         '500':
           description: Server error
 
@@ -539,7 +577,7 @@ paths:
       operationId: postAuthRefresh
       security: []
       tags: [Auth]
-      summary: Obtain a new JWT access token from a valid refresh token
+      summary: Atomically rotate refresh token and issue a new JWT access token and refresh token
       requestBody:
         required: true
         content:
@@ -553,7 +591,7 @@ paths:
                   example: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
       responses:
         '200':
-          description: New access token issued
+          description: New access and rotated refresh tokens issued
           content:
             application/json:
               schema:
@@ -561,10 +599,14 @@ paths:
                 properties:
                   accessToken:
                     type: string
+                  refreshToken:
+                    type: string
         '401':
           description: Refresh token missing
         '403':
-          description: Invalid or expired refresh token
+          description: Invalid, revoked, or expired refresh token
+        '429':
+          description: Too many authentication requests
         '500':
           description: Server error
 

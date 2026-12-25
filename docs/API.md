@@ -12,27 +12,30 @@
 
 | Method | Path | Auth | Client Integration |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/auth/register` | Public | Integrated (`register.tsx`) |
-| `POST` | `/auth/login` | Public | Integrated (`login.tsx`) |
-| `POST` | `/auth/google` | Public | Experimental (`login.tsx` expects `token` instead of `accessToken`) |
-| `POST` | `/auth/forgot-password` | Public | Integrated (`recoverPassword.tsx`, `codePassword.tsx`) |
-| `POST` | `/auth/verify-code` | Public | Integrated (`codePassword.tsx`) |
-| `POST` | `/auth/reset-password` | Public | Integrated (`resetPassword.tsx`) |
-| `POST` | `/auth/refresh` | Public (Refresh Token) | Integrated (`services/api.ts` interceptor) |
+| `POST` | `/auth/register` | Public (Rate limited) | Integrated (`register.tsx`) |
+| `POST` | `/auth/login` | Public (Rate limited) | Integrated (`login.tsx`) |
+| `POST` | `/auth/google` | Public (Rate limited) | Integrated contract (`login.tsx` expects `accessToken`) |
+| `POST` | `/auth/forgot-password` | Public (Rate limited) | Integrated (`recoverPassword.tsx`, `codePassword.tsx`) |
+| `POST` | `/auth/verify-code` | Public (Rate limited) | Integrated (`codePassword.tsx`) |
+| `POST` | `/auth/reset-password` | Recovery Token (`resetToken`) + Rate limited | Integrated (`resetPassword.tsx`) |
+| `POST` | `/auth/refresh` | Public (Refresh Token + Rate limited) | Integrated (`services/api.ts` mutex + rotation) |
 | `POST` | `/auth/logout` | Public (Refresh Token) | Integrated (`AuthContext.tsx`) |
 | `GET` | `/auth/me` | Bearer JWT | Integrated (`AuthContext.tsx`) |
 
+*(Rate limits: `20` requests per `15 min` on `/register`, `/login`, `/google`, `/refresh`; `10` requests per `15 min` on `/forgot-password`, `/verify-code`, `/reset-password`; exceeding triggers `429 Too Many Requests`.)*
+
 ### `POST /auth/register`
-Registers a new user with default name `"Usuario"` and bcrypt-hashed password (`saltRounds = 10`).
+Registers a new user with default name `"Usuario"`, trimmed lowercase email, and bcrypt-hashed password (`saltRounds = 10`).
 - **Body:** `{ "email": "driver@example.com", "password": "ExamplePass123" }`
-- **Validations:** Checks if `email` already exists in `usuarios`. Does **not** validate email format or password length server-side in the committed code.
+- **Validations:** Normalizes email (`trim().toLowerCase()`), validates email format, enforces password policy (`>= 8` chars, at least one letter, at least one digit, no whitespace), and checks if `LOWER(email)` already exists in `usuarios`.
 - **Responses:**
   - `200 OK`: `{ "message": "Usuario registrado correctamente" }`
-  - `400 Bad Request`: `{ "message": "El correo ya existe" }`
+  - `400 Bad Request`: Invalid email/password policy or `{ "message": "El correo ya existe" }`
+  - `429 Too Many Requests`: Rate limit exceeded
   - `500 Internal Server Error`: `{ "message": "Error al registrar usuario" }`
 
 ### `POST /auth/login`
-Authenticates email/password credentials and issues a JWT access token plus a 64-byte hex refresh token (30-day expiry stored in `refresh_tokens`).
+Authenticates email/password credentials (case-insensitive normalized email lookup, compatible with existing user password hashes) and issues a JWT access token plus a 64-byte hex refresh token (30-day expiry stored in `refresh_tokens`).
 - **Body:** `{ "email": "driver@example.com", "password": "ExamplePass123" }`
 - **Responses:**
   - `200 OK`:
@@ -51,34 +54,35 @@ Authenticates email/password credentials and issues a JWT access token plus a 64
       }
     }
     ```
-  - `400 Bad Request`: `{ "message": "Esta cuenta fue creada con Google o Facebook" }` (when `password_hash` is null)
+  - `400 Bad Request`: Missing/invalid request types or `{ "message": "Esta cuenta fue creada con Google o Facebook" }` (when `password_hash` is null)
   - `401 Unauthorized`: `{ "message": "Credenciales inválidas" }`
+  - `429 Too Many Requests`: Rate limit exceeded
   - `500 Internal Server Error`: `{ "message": "Error al iniciar sesión" }`
 
 ### `POST /auth/google`
-Verifies a Google `id_token` via `google-auth-library` (`GOOGLE_CLIENT_ID`), creates or fetches the user, links `usuarios_auth_providers`, and issues JWT + refresh tokens.
+Verifies a Google `id_token` via `google-auth-library` (`GOOGLE_CLIENT_ID`), creates or fetches the user by normalized lowercase email, links `usuarios_auth_providers`, and issues JWT + refresh tokens.
 - **Body:** `{ "id_token": "<google_id_token>" }`
-- **Responses:** `200 OK` (same shape as `/auth/login`), `401 Unauthorized` (`{ "message": "Token de Google inválido" }`).
+- **Responses:** `200 OK` (same shape as `/auth/login`), `400 Bad Request` (`"Token de Google requerido"`), `401 Unauthorized` (`{ "message": "Token de Google inválido" }`), `429`.
 
 ### `POST /auth/forgot-password`
-Generates a 6-digit OTP (`100000–999999`, 15-minute expiry in `password_resets`) and sends it via Gmail SMTP (`nodemailer`).
+Marks any prior unused OTP rows for the user as `used = TRUE`, generates a cryptographically random 6-digit OTP (`crypto.randomInt`, `100000–999999`, 15-minute expiry in `password_resets`), and sends it via Gmail SMTP (`nodemailer`).
 - **Body:** `{ "email": "driver@example.com" }`
-- **Responses:** `200 OK` (`{ "message": "Código enviado correctamente" }`), `404 Not Found` (`{ "message": "Correo no registrado" }`), `500`.
+- **Responses:** `200 OK` (`{ "message": "Código enviado correctamente" }`), `400` (`"Correo electrónico inválido"`), `404 Not Found` (`{ "message": "Correo no registrado" }`), `429`, `500`.
 
 ### `POST /auth/verify-code`
-Validates the latest unused OTP in `password_resets` for the user.
+Validates the latest unused OTP in `password_resets` for the user and returns a short-lived (`10m` max), single-purpose `resetToken` (kept in memory on the mobile client, never stored in URL params).
 - **Body:** `{ "email": "driver@example.com", "code": "482910" }`
-- **Responses:** `200 OK` (`{ "message": "Código válido" }`), `400` (`"Código inválido"` / `"Código expirado"`), `404`, `500`.
+- **Responses:** `200 OK` (`{ "message": "Código válido", "resetToken": "<recovery_jwt>" }`), `400` (`"Código inválido"` / `"Código expirado"` / missing fields), `404`, `429`, `500`.
 
 ### `POST /auth/reset-password`
-Hashes and updates `usuarios.password_hash` and marks all `password_resets` rows for that user as `used = TRUE`. *(Note: does not re-require the OTP code in the request body.)*
-- **Body:** `{ "email": "driver@example.com", "password": "NewPassword123" }`
-- **Responses:** `200 OK` (`{ "message": "Contraseña actualizada correctamente" }`), `404`, `500`.
+Verifies the temporary `resetToken` (`purpose: "password_reset"`), enforces the password policy (`>= 8` chars, letter, digit, no spaces), and inside a single PostgreSQL transaction consumes the active `password_resets` row (`used = TRUE`), updates `usuarios.password_hash`, and revokes active `refresh_tokens` for that user.
+- **Body:** `{ "resetToken": "<recovery_jwt>", "password": "NewPassword123" }` *(optional `email` validated if supplied)*
+- **Responses:** `200 OK` (`{ "message": "Contraseña actualizada correctamente" }`), `400` (password policy), `401` (missing, expired, wrong-purpose, or already-consumed recovery authorization), `403` (mismatched optional `email`), `404`, `429`, `500`.
 
 ### `POST /auth/refresh`
-Issues a new JWT `accessToken` if `refreshToken` exists in `refresh_tokens`, has `revoked = FALSE`, and is not expired. *(Note: does not rotate/revoke the refresh token in the committed code.)*
+Atomically rotates a valid, non-revoked, non-expired `refreshToken` inside a PostgreSQL transaction (`UPDATE ... SET revoked = TRUE ... RETURNING id_usuario` + `INSERT INTO refresh_tokens`) and returns both a fresh `accessToken` and rotated `refreshToken`.
 - **Body:** `{ "refreshToken": "<hex_refresh_token>" }`
-- **Responses:** `200 OK` (`{ "accessToken": "<new_jwt>" }`), `401` (`"Refresh token requerido"`), `403` (`"Refresh token inválido"` / `"Refresh token expirado"`), `500`.
+- **Responses:** `200 OK` (`{ "accessToken": "<new_jwt>", "refreshToken": "<new_hex_refresh_token>" }`), `401` (`"Refresh token requerido"`), `403` (`"Refresh token inválido o expirado"`), `429`, `500`.
 
 ### `POST /auth/logout`
 Sets `revoked = TRUE` on the matching `refresh_tokens` record.
