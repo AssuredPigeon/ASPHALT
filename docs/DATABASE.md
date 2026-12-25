@@ -4,7 +4,9 @@
 
 No PostgreSQL DDL migration or `.sql` dump exists inside the GitHub repository or local project backups (only an early MariaDB/MySQL prototype dump, `asphalt_base.sql`, exists outside the repo and does not match the live PostgreSQL queries).
 
-Accordingly, every table, column, and spatial operation documented below is **verified directly from SQL queries in `backend/routes/*.js`, `backend/middleware/*.js`, and `backend/scripts/*.js`**. Column data types and constraints marked *(inferred)* are deduced from their SQL usage and JavaScript parameter types until a structural `pg_dump --schema-only` export is available.
+Accordingly, the tables, columns, and spatial operations documented below are **observed from SQL statements in `backend/routes/*.js`, `backend/middleware/*.js`, and `backend/scripts/*.js`**:
+- **Directly observed:** Table names, referenced column names, SQL `JOIN` paths, `ON CONFLICT (id_usuario)` target in `estadisticas_usuario`, and the spatial index `idx_calles_geometria` created in `backend/scripts/import-calles.js`.
+- **Inferred (pending DDL verification):** Physical `PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `CHECK`, `DEFAULT`, and `NOT NULL` constraints, as well as exact PostgreSQL column data types and B-tree indexes. Observing a `JOIN` between two tables in application SQL indicates a logical relationship, not a confirmed physical foreign-key constraint in PostgreSQL.
 
 ---
 
@@ -13,55 +15,56 @@ Accordingly, every table, column, and spatial operation documented below is **ve
 - **Engine:** PostgreSQL (hosted on Supabase during development).
 - **Driver:** `pg` (`Pool` in `backend/db.js`, using `DATABASE_URL` and `ssl: { rejectUnauthorized: false }`).
 - **Required Extension:** **PostGIS** (`CREATE EXTENSION IF NOT EXISTS postgis;`).
-- **Spatial Reference System:** WGS 84 (`SRID 4326`), using both `geometry(LineString, 4326)` for street geometries and `::geography` casts for accurate meter-based distance checks.
+- **Spatial Reference System:** WGS 84 (`SRID 4326`), using both `geometry(LineString, 4326)` *(inferred exact subtype from `SRID=4326;LINESTRING(...)` inserts)* for street geometries and `::geography` casts for accurate meter-based distance checks.
 
 ---
 
-## Verified Tables & Columns
+## Observed Tables, Columns & Inferred Relationships
 
 ### 1. Authentication & Users
-| Table | Verified Columns (from SQL) | Notes / Inferred Types |
+| Table | Observed Columns (from SQL) | Notes & Inferred Constraints |
 | :--- | :--- | :--- |
-| `usuarios` | `id_usuario` (PK, serial), `email` (unique), `password_hash` (nullable for OAuth), `nombre`, `username` (unique nullable), `nivel` (int), `puntos` (int), `fecha_registro` (timestamp), `avatar_url` (text nullable) | `premiumMiddleware` checks `nivel >= 2` |
-| `refresh_tokens` | `token`, `id_usuario` (FK → `usuarios`), `expires_at` (timestamp), `revoked` (boolean, default `FALSE`) | Used in `/auth/login`, `/auth/google`, `/auth/refresh`, `/auth/logout` |
-| `password_resets` | `id_usuario` (FK → `usuarios`), `code` (varchar 6), `expires_at` (timestamp), `used` (boolean, default `FALSE`), `created_at` (timestamp) | Used in `/auth/forgot-password`, `/verify-code`, `/reset-password` |
-| `usuarios_auth_providers` | `id_usuario` (FK → `usuarios`), `provider` (`'google'`), `provider_user_id` | Links OAuth `sub` IDs to `usuarios` |
+| `usuarios` | `id_usuario`, `email`, `password_hash`, `nombre`, `username`, `nivel`, `puntos`, `fecha_registro`, `avatar_url` | `id_usuario` *(inferred PK)*; `email` and `username` *(inferred UNIQUE)*; `password_hash` and `avatar_url` nullable; `premiumMiddleware` checks `nivel >= 2` |
+| `refresh_tokens` | `token`, `id_usuario`, `expires_at`, `revoked` | `id_usuario` *(logical ref → `usuarios`)*; `revoked` boolean queried with `revoked = FALSE` |
+| `password_resets` | `id_usuario`, `code`, `expires_at`, `used`, `created_at` | `id_usuario` *(logical ref → `usuarios`)*; `used` boolean queried with `used = FALSE` |
+| `usuarios_auth_providers` | `id_usuario`, `provider`, `provider_user_id` | `id_usuario` *(logical ref → `usuarios`)*; links OAuth `sub` IDs (`provider = 'google'`) |
 
 ### 2. Vehicles, Trips & Statistics
-| Table | Verified Columns (from SQL) | Notes |
+| Table | Observed Columns (from SQL) | Notes & Inferred Constraints |
 | :--- | :--- | :--- |
-| `vehiculos` | `id_vehiculo` (PK), `id_usuario` (FK → `usuarios`), `marca`, `modelo`, `año`, `tipo_suspension` | CRUD scoped to `id_usuario` |
-| `viajes` | `id_viaje` (PK), `id_usuario` (FK → `usuarios`), `id_vehiculo` (FK → `vehiculos`), `inicio_timestamp`, `fin_timestamp` (nullable), `distancia_km` | Active trip defined by `fin_timestamp IS NULL` |
-| `estadisticas_viaje` | `id_viaje` (FK → `viajes`), `baches_detectados`, `baches_evitados`, `alertas_emitidas` | Created on `POST /api/viajes`; incremented on anomaly detection |
-| `estadisticas_usuario` | `id_usuario` (PK/unique FK → `usuarios`), `total_viajes`, `total_baches`, `total_evitas`, `dinero_ahorrado_estimado` | Upserted on `POST /api/anomalias` and `/bulk` |
-| `estadisticas_por_tipo` | `id_usuario` (FK), `id_tipo` (FK → `tipos_anomalia`), plus breakdown metrics | Queried in `GET /api/users/profile` |
+| `vehiculos` | `id_vehiculo`, `id_usuario`, `marca`, `modelo`, `año`, `tipo_suspension` | `id_vehiculo` *(inferred PK)*; `id_usuario` *(logical ref → `usuarios`)*; queries scoped by `id_usuario` |
+| `viajes` | `id_viaje`, `id_usuario`, `id_vehiculo`, `inicio_timestamp`, `fin_timestamp`, `distancia_km` | `id_viaje` *(inferred PK)*; `id_usuario` *(logical ref → `usuarios`)*, `id_vehiculo` *(logical ref → `vehiculos`, joined in queries)*; active trip defined by `fin_timestamp IS NULL` |
+| `estadisticas_viaje` | `id_viaje`, `baches_detectados`, `baches_evitados`, `alertas_emitidas` | `id_viaje` *(logical ref → `viajes`, joined in queries)*; created on `POST /api/viajes` and incremented on anomaly detection |
+| `estadisticas_usuario` | `id_usuario`, `total_viajes`, `total_baches`, `total_evitas`, `dinero_ahorrado_estimado` | `ON CONFLICT (id_usuario) DO UPDATE` in `anomalias.routes.js` requires a `UNIQUE` or `PRIMARY KEY` index on `id_usuario` in PostgreSQL |
+| `estadisticas_por_tipo` | `id_usuario`, `id_tipo`, plus breakdown columns selected via `et.*` | `id_tipo` *(logical ref → `tipos_anomalia`, joined in `GET /api/users/profile`)* |
 
 ### 3. Geospatial Streets & Anomalies
-| Table | Verified Columns (from SQL) | Notes |
+| Table | Observed Columns (from SQL) | Notes & Inferred Constraints |
 | :--- | :--- | :--- |
-| `tipos_superficie` | `id_tipo` (PK), `nombre` (unique) | Seeded by `seed-tipos-superficie.js`: `Asfalto`, `Concreto`, `Adoquín`, `Terracería`, `Grava`, `Empedrado`, `Desconocido` |
-| `calles` | `id_calle` (PK), `nombre`, `tipo_superficie` (FK → `tipos_superficie`), `geometria` (`geometry(LineString, 4326)`) | Populated for Tijuana & Tecate via Overpass API (`import-calles.js`) |
-| `estado_calle` | `id_calle` (FK → `calles`), `indice_calidad` (`0–100`), `fecha_actualizacion` (timestamp) | Initialized to `100` by `import-calles.js`; appended by `POST /api/calles/:id/recalcular` |
-| `tipos_anomalia` | `id_tipo` (PK), `nombre` | Referenced by `anomalias`, `alertas`, `users` |
-| `anomalias` | `id_anomalia` (PK), `id_tipo` (FK), `id_calle` (FK → `calles`), `origen` (`'sensor'` \| `'manual'`), `confianza` (`0–100`), `estado` (`'reportado'` \| `'confirmado'` \| `'resuelto'`), `latitud`, `longitud`, `fecha_creacion` *(inferred)* | Spatial points constructed via `ST_SetSRID(ST_MakePoint(longitud, latitud), 4326)` |
-| `historial_anomalia` | `id_anomalia` (FK), `accion` (`'creacion'` \| `'validacion'` \| `'resolucion'`), `id_usuario` (FK), `fecha` (timestamp) | Audit trail used for consensus (`>= 3` `'validacion'`) and gamification counts |
-| `alertas_voz` | `id_anomalia` (FK → `anomalias`), `mensaje`, `distancia_metros` | Inserted by `POST /api/alertas/log` |
+| `tipos_superficie` | `id_tipo`, `nombre` | `id_tipo` *(inferred PK)*; seeded by `seed-tipos-superficie.js`: `Asfalto`, `Concreto`, `Adoquín`, `Terracería`, `Grava`, `Empedrado`, `Desconocido` |
+| `calles` | `id_calle`, `nombre`, `tipo_superficie`, `geometria` | `id_calle` *(inferred PK)*; `tipo_superficie` *(logical ref → `tipos_superficie`, joined in queries)*; populated for Tijuana & Tecate via Overpass API (`import-calles.js`) |
+| `estado_calle` | `id_calle`, `indice_calidad`, `fecha_actualizacion` | `id_calle` *(logical ref → `calles`, joined in queries)*; initialized to `100` by `import-calles.js`; appended by `POST /api/calles/:id/recalcular` |
+| `tipos_anomalia` | `id_tipo`, `nombre` | `id_tipo` *(inferred PK)*; joined by `anomalias`, `alertas`, and `users` queries |
+| `anomalias` | `id_anomalia`, `id_tipo`, `id_calle`, `origen`, `confianza`, `estado`, `latitud`, `longitud`, plus columns returned by `a.*` | `id_anomalia` *(inferred PK)*; `id_tipo` *(logical ref → `tipos_anomalia`)*, `id_calle` *(logical ref → `calles`)*; observed values: `origen` (`'sensor'` \| `'manual'`), `confianza` (`0–100`), `estado` (`'reportado'` \| `'confirmado'` \| `'resuelto'`) |
+| `historial_anomalia` | `id_anomalia`, `accion`, `id_usuario`, `fecha` | `id_anomalia` *(logical ref → `anomalias`)*, `id_usuario` *(logical ref → `usuarios`)*; observed `accion` values: `'creacion'`, `'validacion'`, `'resolucion'` |
+| `alertas_voz` | `id_anomalia`, `mensaje`, `distancia_metros` | `id_anomalia` *(logical ref → `anomalias`)*; inserted by `POST /api/alertas/log` |
 
 ### 4. Gamification
-| Table | Verified Columns (from SQL) | Notes |
+| Table | Observed Columns (from SQL) | Notes & Inferred Constraints |
 | :--- | :--- | :--- |
-| `logros` | `id_logro` (PK), `nombre`, `descripcion`, `puntos` | Expected names in `check-badges`: `Primer Impacto`, `Explorador`, `Guardián Vial`, `Leyenda`, `Validador`, `Colaborador` |
-| `logros_usuario` | `id` (PK), `id_usuario` (FK), `id_logro` (FK), `fecha` (timestamp) | Tracks unlocked achievements per user |
+| `logros` | `id_logro`, `nombre`, `descripcion`, `puntos` | `id_logro` *(inferred PK)*; expected names in `check-badges`: `Primer Impacto`, `Explorador`, `Guardián Vial`, `Leyenda`, `Validador`, `Colaborador` |
+| `logros_usuario` | `id`, `id_usuario`, `id_logro`, `fecha` | `id` *(inferred PK)*; `id_usuario` and `id_logro` *(logical refs joined in `/badges` and `/ranking`)* |
 
 ---
 
-## Verified Indexes & Geospatial Operations
+## Verified Index & Geospatial Operations
 
-- **Spatial GiST Index (Explicitly created in `import-calles.js`):**
+- **Verified Spatial GiST Index** (explicitly created in `backend/scripts/import-calles.js`):
   ```sql
   CREATE INDEX IF NOT EXISTS idx_calles_geometria
   ON calles USING GIST (geometria);
   ```
+- **Other Indexes:** Any B-tree, primary-key, or unique indexes (aside from the conflict target on `estadisticas_usuario(id_usuario)`) are **unverified** without the PostgreSQL DDL.
 - **PostGIS Functions Used Across Routes & Scripts:**
   - `ST_MakePoint(lng, lat)` + `ST_SetSRID(..., 4326)` + `::geography`
   - `ST_DWithin(geomA::geography, geomB::geography, meters)` — 10 m anomaly deduplication and 200 m / 500 m proximity alerts
@@ -75,12 +78,11 @@ Accordingly, every table, column, and spatial operation documented below is **ve
 
 ## Reproducibility Status
 
-Because no PostgreSQL DDL initialization file is currently checked into the repository, database setup today requires:
-1. Provisioning a PostgreSQL + PostGIS database.
-2. Creating the tables above (or importing an exported Supabase schema).
-3. Running the included CLI scripts in order:
-   ```bash
-   node backend/scripts/seed-tipos-superficie.js
-   node backend/scripts/import-calles.js
-   ```
+Because no PostgreSQL DDL initialization file is currently checked into the repository, database setup today cannot be reproduced automatically from scratch without manually provisioning the tables above (or importing an exported Supabase schema). Once tables exist, populate surface types and OSM streets via:
+
+```bash
+node backend/scripts/seed-tipos-superficie.js
+node backend/scripts/import-calles.js
+```
+
 Adding a sanitized `database/schema.sql` and Docker Compose (`postgis/postgis`) setup is tracked in [ROADMAP.md](ROADMAP.md).

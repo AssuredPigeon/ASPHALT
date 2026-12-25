@@ -261,7 +261,7 @@ flowchart LR
 
 ## 9. Database Entity-Relationship Model
 
-The diagram below models the entities and foreign-key relationships **verified in backend SQL queries** (see [DATABASE.md](DATABASE.md) for which fields are directly observed vs inferred).
+The diagram below models the entities and relationships **observed from backend SQL `JOIN`, `INSERT`, and lookup queries** (see [DATABASE.md](DATABASE.md)). Because the original PostgreSQL DDL is not currently versioned in the repository, physical `PRIMARY KEY`, `FOREIGN KEY`, and `UNIQUE` constraints remain inferred from query usage rather than verified directly against schema definitions.
 
 ```mermaid
 erDiagram
