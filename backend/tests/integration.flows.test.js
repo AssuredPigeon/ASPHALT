@@ -191,55 +191,235 @@ describe('Integration Flows (Mocked PostgreSQL, Real Express + Supertest)', () =
     expect(mockClient.release).toHaveBeenCalledTimes(1);
   });
 
-  test('FLOW-07 (security regression): Complete recovery flow issues single-use resetToken, rotates password, and blocks replay', async () => {
-    db.query
-      // forgot-password
-      .mockResolvedValueOnce({ rows: [{ id_usuario: 14 }] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] });
-    mockSendMail.mockResolvedValueOnce({ messageId: 'msg-flow-7' });
+  test('FLOW-07 (security regression): Complete recovery invalidates prior OTP/tokens, revokes sessions, rejects old password, and enables new password login', async () => {
+    const oldPassword = 'OldPassword123';
+    const newPassword = 'UpdatedPassword99';
+    const state = {
+      user: {
+        id_usuario: 14,
+        email: 'recovery@example.com',
+        nombre: 'Recovery Driver',
+        password_hash: await bcrypt.hash(oldPassword, 10),
+        nivel: 1,
+        puntos: 0,
+        fecha_registro: '2026-02-10T00:00:00.000Z',
+        avatar_url: null,
+      },
+      passwordResets: [],
+      refreshTokens: [],
+      failNextRefreshRevoke: false,
+    };
 
-    const forgotRes = await request(app)
-      .post('/auth/forgot-password')
-      .send({ email: 'recovery@example.com' });
-    expect(forgotRes.status).toBe(200);
-    const otpCode = db.query.mock.calls[2][1][1];
+    let txSnapshot = null;
 
-    db.query
-      // verify-code
-      .mockResolvedValueOnce({ rows: [{ id_usuario: 14 }] })
-      .mockResolvedValueOnce({
-        rows: [{ code: otpCode, expires_at: new Date(Date.now() + 60000).toISOString() }],
-      });
+    const runSql = async (sql, params = [], inTx = false) => {
+      if (sql === 'BEGIN') {
+        txSnapshot = {
+          user: { ...state.user },
+          passwordResets: state.passwordResets.map((r) => ({ ...r })),
+          refreshTokens: state.refreshTokens.map((r) => ({ ...r })),
+        };
+        return { rows: [] };
+      }
+      if (sql === 'COMMIT') {
+        txSnapshot = null;
+        return { rows: [] };
+      }
+      if (sql === 'ROLLBACK') {
+        if (txSnapshot) {
+          state.user = txSnapshot.user;
+          state.passwordResets = txSnapshot.passwordResets;
+          state.refreshTokens = txSnapshot.refreshTokens;
+          txSnapshot = null;
+        }
+        return { rows: [] };
+      }
 
-    const verifyRes = await request(app)
+      if (/SELECT \* FROM usuarios WHERE LOWER\(email\)/i.test(sql)) {
+        return state.user.email.toLowerCase() === params[0] ? { rows: [{ ...state.user }] } : { rows: [] };
+      }
+      if (/SELECT id_usuario FROM usuarios WHERE LOWER\(email\)/i.test(sql)) {
+        return state.user.email.toLowerCase() === params[0]
+          ? { rows: [{ id_usuario: state.user.id_usuario }] }
+          : { rows: [] };
+      }
+      if (/SELECT id_usuario, email FROM usuarios WHERE id_usuario/i.test(sql)) {
+        return state.user.id_usuario === params[0]
+          ? { rows: [{ id_usuario: state.user.id_usuario, email: state.user.email }] }
+          : { rows: [] };
+      }
+      if (/INSERT INTO refresh_tokens/i.test(sql)) {
+        state.refreshTokens.push({
+          id_usuario: params[0],
+          token: params[1],
+          expires_at: params[2],
+          revoked: false,
+        });
+        return { rows: [] };
+      }
+      if (/UPDATE password_resets SET used = TRUE WHERE id_usuario = \$1 AND used = FALSE$/i.test(sql)) {
+        state.passwordResets.forEach((r) => {
+          if (r.id_usuario === params[0] && !r.used) r.used = true;
+        });
+        return { rows: [] };
+      }
+      if (/INSERT INTO password_resets/i.test(sql)) {
+        state.passwordResets.push({
+          id_usuario: params[0],
+          code: params[1],
+          expires_at: params[2],
+          used: false,
+          created_at: new Date().toISOString(),
+          reset_jti: null,
+          reset_token_expires_at: null,
+        });
+        return { rows: [] };
+      }
+      if (/FROM password_resets/i.test(sql) && /FOR UPDATE/i.test(sql)) {
+        const matches = state.passwordResets.filter(
+          (r) => r.id_usuario === params[0] && r.code === params[1] && !r.used
+        );
+        return { rows: matches.length ? [{ ...matches[matches.length - 1] }] : [] };
+      }
+      if (/UPDATE password_resets\s+SET reset_jti = \$1/i.test(sql)) {
+        const [jti, tokExp, uid, code, createdAt] = params;
+        const row = state.passwordResets.find(
+          (r) =>
+            r.id_usuario === uid &&
+            r.code === code &&
+            !r.used &&
+            new Date(r.expires_at).getTime() > Date.now() &&
+            (!createdAt || r.created_at === createdAt)
+        );
+        if (!row) return { rows: [] };
+        row.reset_jti = jti;
+        row.reset_token_expires_at = tokExp;
+        return { rows: [{ id_usuario: row.id_usuario }] };
+      }
+      if (/UPDATE password_resets[\s\S]*reset_jti = \$2/i.test(sql)) {
+        const [uid, jti] = params;
+        const now = Date.now();
+        const row = state.passwordResets.find(
+          (r) =>
+            r.id_usuario === uid &&
+            r.reset_jti === jti &&
+            !r.used &&
+            new Date(r.expires_at).getTime() > now &&
+            r.reset_token_expires_at &&
+            new Date(r.reset_token_expires_at).getTime() > now
+        );
+        if (!row) return { rows: [] };
+        row.used = true;
+        return { rows: [{ id_usuario: row.id_usuario }] };
+      }
+      if (/UPDATE usuarios SET password_hash = \$1/i.test(sql)) {
+        state.user.password_hash = params[0];
+        return { rows: [] };
+      }
+      if (/UPDATE refresh_tokens SET revoked = TRUE WHERE id_usuario = \$1/i.test(sql)) {
+        if (state.failNextRefreshRevoke && inTx) {
+          state.failNextRefreshRevoke = false;
+          throw new Error('Simulated DB outage during session revocation');
+        }
+        state.refreshTokens.forEach((rt) => {
+          if (rt.id_usuario === params[0] && !rt.revoked) rt.revoked = true;
+        });
+        return { rows: [] };
+      }
+      if (/UPDATE refresh_tokens[\s\S]*WHERE token = \$1/i.test(sql)) {
+        const now = Date.now();
+        const rt = state.refreshTokens.find(
+          (r) => r.token === params[0] && !r.revoked && new Date(r.expires_at).getTime() > now
+        );
+        if (!rt) return { rows: [] };
+        rt.revoked = true;
+        return { rows: [{ id_usuario: rt.id_usuario }] };
+      }
+      throw new Error(`Unexpected SQL in stateful FLOW-07: ${sql}`);
+    };
+
+    db.query.mockImplementation((sql, params) => runSql(sql, params, false));
+    mockClient.query.mockImplementation((sql, params) => runSql(sql, params, true));
+    mockSendMail.mockResolvedValue({ messageId: 'msg-flow-7' });
+
+    // 1. Login with original password and obtain active refresh token
+    const initialLogin = await request(app)
+      .post('/auth/login')
+      .send({ email: 'recovery@example.com', password: oldPassword });
+    expect(initialLogin.status).toBe(200);
+    const preResetRefreshToken = initialLogin.body.refreshToken;
+
+    // 2. Request OTP #1, verify OTP #1 -> gets resetToken1, then request OTP #2 (invalidates OTP #1 + resetToken1)
+    expect(
+      (await request(app).post('/auth/forgot-password').send({ email: 'recovery@example.com' })).status
+    ).toBe(200);
+    const otp1 = state.passwordResets[0].code;
+
+    const verify1 = await request(app)
       .post('/auth/verify-code')
-      .send({ email: 'recovery@example.com', code: otpCode });
-    expect(verifyRes.status).toBe(200);
-    const { resetToken } = verifyRes.body;
-    expect(resetToken).toBeDefined();
+      .send({ email: 'recovery@example.com', code: otp1 });
+    expect(verify1.status).toBe(200);
+    const resetToken1 = verify1.body.resetToken;
 
-    mockClient.query
-      .mockResolvedValueOnce({}) // BEGIN #1
-      .mockResolvedValueOnce({ rows: [{ id_usuario: 14 }] })
-      .mockResolvedValueOnce({ rows: [{ id_usuario: 14, email: 'recovery@example.com' }] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({}) // COMMIT #1
-      .mockResolvedValueOnce({}) // BEGIN #2 (replay)
-      .mockResolvedValueOnce({ rows: [] }) // 0 rows updated
-      .mockResolvedValueOnce({}); // ROLLBACK #2
+    expect(
+      (await request(app).post('/auth/forgot-password').send({ email: 'recovery@example.com' })).status
+    ).toBe(200);
+    const otp2 = state.passwordResets[1].code;
 
+    // Old OTP #1 is now invalid
+    expect(
+      (await request(app).post('/auth/verify-code').send({ email: 'recovery@example.com', code: otp1 })).status
+    ).toBe(400);
+
+    // 3. Verify OTP #2 -> gets resetToken2
+    const verify2 = await request(app)
+      .post('/auth/verify-code')
+      .send({ email: 'recovery@example.com', code: otp2 });
+    expect(verify2.status).toBe(200);
+    const resetToken2 = verify2.body.resetToken;
+
+    // Old authorization resetToken1 must be rejected
+    expect(
+      (await request(app).post('/auth/reset-password').send({ resetToken: resetToken1, password: newPassword })).status
+    ).toBe(401);
+
+    // 4. Transactional rollback preserves password & active reset authorization if DB fails mid-transaction
+    state.failNextRefreshRevoke = true;
+    const txFailRes = await request(app)
+      .post('/auth/reset-password')
+      .send({ resetToken: resetToken2, password: newPassword });
+    expect(txFailRes.status).toBe(500);
+    expect(state.passwordResets[1].used).toBe(false);
+    expect(await bcrypt.compare(oldPassword, state.user.password_hash)).toBe(true);
+
+    // 5. Retry legitimate reset succeeds cleanly
     const resetRes = await request(app)
       .post('/auth/reset-password')
-      .send({ resetToken, password: 'UpdatedPassword99' });
+      .send({ resetToken: resetToken2, password: newPassword });
     expect(resetRes.status).toBe(200);
 
-    const replayRes = await request(app)
-      .post('/auth/reset-password')
-      .send({ resetToken, password: 'UpdatedPassword99' });
-    expect(replayRes.status).toBe(401);
-    expect(mockClient.release).toHaveBeenCalledTimes(2);
+    // 6. Replay of resetToken2 fails
+    expect(
+      (await request(app).post('/auth/reset-password').send({ resetToken: resetToken2, password: newPassword })).status
+    ).toBe(401);
+
+    // 7. Pre-reset refresh token was revoked during password reset
+    expect(
+      (await request(app).post('/auth/refresh').send({ refreshToken: preResetRefreshToken })).status
+    ).toBe(403);
+
+    // 8. Old password is rejected and new password logs in cleanly
+    const oldLoginRes = await request(app)
+      .post('/auth/login')
+      .send({ email: 'recovery@example.com', password: oldPassword });
+    expect(oldLoginRes.status).toBe(401);
+
+    const newLoginRes = await request(app)
+      .post('/auth/login')
+      .send({ email: 'recovery@example.com', password: newPassword });
+    expect(newLoginRes.status).toBe(200);
+    expect(newLoginRes.body.accessToken).toBeDefined();
+    expect(newLoginRes.body.refreshToken).toBeDefined();
   });
 
   test('FLOW-05 (recovered INT-07): Bulk offline sync of 3 detections', async () => {
