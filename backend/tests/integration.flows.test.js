@@ -49,13 +49,17 @@ describe('Integration Flows (Mocked PostgreSQL, Real Express + Supertest)', () =
       // GET /auth/me
       .mockResolvedValueOnce({
         rows: [{ id_usuario: 7, email: 'ana@example.com', nombre: 'Ana', nivel: 1, puntos: 0 }],
-      })
-      // POST /api/anomalias
+      });
+
+    // POST /api/anomalias (transactional)
+    mockClient.query
+      .mockResolvedValueOnce({}) // BEGIN
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [{ id_calle: 1 }] })
       .mockResolvedValueOnce({ rows: [{ id_anomalia: 88, latitud: BASE_COORDS.lat, longitud: BASE_COORDS.lng }] })
       .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] });
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({}); // COMMIT
 
     const regRes = await request(app)
       .post('/auth/register')
@@ -85,8 +89,9 @@ describe('Integration Flows (Mocked PostgreSQL, Real Express + Supertest)', () =
   test('FLOW-02 (adapted): Create Anomaly -> Detail -> Nearby Query', async () => {
     const token = makeToken({ id_usuario: 5 });
 
-    db.query
-      // Create
+    mockClient.query
+      // Create (transactional)
+      .mockResolvedValueOnce({}) // BEGIN
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [{ id_calle: 3 }] })
       .mockResolvedValueOnce({
@@ -94,6 +99,9 @@ describe('Integration Flows (Mocked PostgreSQL, Real Express + Supertest)', () =
       })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({}); // COMMIT
+
+    db.query
       // Detail
       .mockResolvedValueOnce({ rows: [{ id_anomalia: 55, latitud: BASE_COORDS.lat, longitud: BASE_COORDS.lng }] })
       .mockResolvedValueOnce({ rows: [] })
@@ -123,38 +131,52 @@ describe('Integration Flows (Mocked PostgreSQL, Real Express + Supertest)', () =
     expect(nearbyRes.body.anomalias.map((a) => a.id_anomalia)).toContain(55);
   });
 
-  test('FLOW-03 (recovered): 3-user Consensus -> Confirmed -> Resolve', async () => {
+  test('FLOW-03 (recovered): Creator blocked -> 3 distinct validators -> Confirmed -> Resolve', async () => {
+    const tokenCreator = jwt.sign({ id_usuario: 9 }, process.env.JWT_SECRET, { expiresIn: '1h' });
     const tokenA = jwt.sign({ id_usuario: 10 }, process.env.JWT_SECRET, { expiresIn: '1h' });
     const tokenB = jwt.sign({ id_usuario: 11 }, process.env.JWT_SECRET, { expiresIn: '1h' });
     const tokenC = jwt.sign({ id_usuario: 12 }, process.env.JWT_SECRET, { expiresIn: '1h' });
 
-    // Validation 1
-    db.query
+    mockClient.query
+      // Creator self-validation rejected
+      .mockResolvedValueOnce({}) // BEGIN
+      .mockResolvedValueOnce({ rows: [{ id_anomalia: 5, estado: 'reportado', confianza: 30 }] })
+      .mockResolvedValueOnce({ rows: [{ accion: 'creacion' }] })
+      .mockResolvedValueOnce({}) // ROLLBACK
+      // Validation 1 (distinct user 10)
+      .mockResolvedValueOnce({}) // BEGIN
       .mockResolvedValueOnce({ rows: [{ id_anomalia: 5, estado: 'reportado', confianza: 30 }] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [{ total: '1' }] });
-    // Validation 2
-    db.query
+      .mockResolvedValueOnce({ rows: [{ total: '1' }] })
+      .mockResolvedValueOnce({}) // COMMIT
+      // Validation 2 (distinct user 11)
+      .mockResolvedValueOnce({}) // BEGIN
       .mockResolvedValueOnce({ rows: [{ id_anomalia: 5, estado: 'reportado', confianza: 35 }] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [{ total: '2' }] });
-    // Validation 3 -> Confirm
-    db.query
+      .mockResolvedValueOnce({ rows: [{ total: '2' }] })
+      .mockResolvedValueOnce({}) // COMMIT
+      // Validation 3 (distinct user 12) -> Confirm
+      .mockResolvedValueOnce({}) // BEGIN
       .mockResolvedValueOnce({ rows: [{ id_anomalia: 5, estado: 'reportado', confianza: 40 }] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [{ total: '3' }] })
-      .mockResolvedValueOnce({ rows: [] });
+      .mockResolvedValueOnce({ rows: [] }) // UPDATE confirmado
+      .mockResolvedValueOnce({}); // COMMIT
+
     // Resolve
     db.query
       .mockResolvedValueOnce({ rows: [{ id_anomalia: 5, estado: 'confirmado' }] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] });
+
+    const rCreator = await request(app).post('/api/anomalias/5/validate').set('Authorization', `Bearer ${tokenCreator}`);
+    expect(rCreator.status).toBe(400);
 
     const r1 = await request(app).post('/api/anomalias/5/validate').set('Authorization', `Bearer ${tokenA}`);
     expect(r1.status).toBe(200);
@@ -437,14 +459,19 @@ describe('Integration Flows (Mocked PostgreSQL, Real Express + Supertest)', () =
       { latitud: BASE_COORDS.lat + 0.003, longitud: BASE_COORDS.lng, id_tipo: 1, severidad: 'severo' },
     ];
 
+    mockClient.query.mockResolvedValueOnce({}); // BEGIN
     for (let i = 0; i < detecciones.length; i++) {
-      db.query
+      mockClient.query
+        .mockResolvedValueOnce({}) // SAVEPOINT det_item
         .mockResolvedValueOnce({ rows: [] })
         .mockResolvedValueOnce({ rows: [{ id_calle: 1 }] })
         .mockResolvedValueOnce({ rows: [{ id_anomalia: 100 + i }] })
-        .mockResolvedValueOnce({ rows: [] });
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({}); // RELEASE SAVEPOINT det_item
     }
-    db.query.mockResolvedValueOnce({ rows: [] });
+    mockClient.query
+      .mockResolvedValueOnce({ rows: [] }) // estadisticas_usuario
+      .mockResolvedValueOnce({}); // COMMIT
 
     const res = await request(app)
       .post('/api/anomalias/bulk')

@@ -157,7 +157,19 @@ describe('Users Routes (/api/users)', () => {
     expect(res.body.page).toBe(2);
     expect(res.body.total).toBe(11);
     expect(res.body.totalPages).toBe(3);
-    expect(db.query.mock.calls[0][1]).toEqual([4, '5', 5]);
+    expect(db.query.mock.calls[0][1]).toEqual([4, 5, 5]);
+
+    db.query
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ total: '12' }] });
+    const clamped = await request(app)
+      .get('/api/users/contributions')
+      .set('Authorization', `Bearer ${token}`)
+      .query({ page: -3, limit: 500 });
+    expect(clamped.status).toBe(200);
+    expect(clamped.body.page).toBe(1);
+    expect(clamped.body.totalPages).toBe(1);
+    expect(db.query.mock.calls[2][1]).toEqual([4, 100, 0]);
 
     db.query
       .mockResolvedValueOnce({ rows: [] })
@@ -165,10 +177,13 @@ describe('Users Routes (/api/users)', () => {
 
     const empty = await request(app)
       .get('/api/users/contributions')
-      .set('Authorization', `Bearer ${token}`);
+      .set('Authorization', `Bearer ${token}`)
+      .query({ page: 'abc', limit: '-5' });
     expect(empty.status).toBe(200);
+    expect(empty.body.page).toBe(1);
     expect(empty.body.contribuciones).toEqual([]);
     expect(empty.body.totalPages).toBe(0);
+    expect(db.query.mock.calls[4][1]).toEqual([4, 1, 0]);
 
     db.query.mockRejectedValueOnce(new Error('DB failure'));
     const err = await request(app)

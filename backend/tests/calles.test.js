@@ -66,6 +66,27 @@ describe('Streets Geospatial Endpoints (/api/calles)', () => {
     });
     expect(db.query.mock.calls[0][0]).toMatch(/ST_Simplify/i);
     expect(db.query.mock.calls[0][0]).toMatch(/ST_MakeEnvelope/i);
+    expect(db.query.mock.calls[0][0]).toMatch(/LEFT JOIN LATERAL/i);
+    expect(db.query.mock.calls[0][0]).toMatch(/ORDER BY ec\.fecha_actualizacion DESC\s+LIMIT 1/i);
+    expect(db.query.mock.calls[0][1][4]).toBe(150);
+  });
+
+  test('GET /api/calles/viewport validates numeric bbox and normalizes negative/oversized limits', async () => {
+    const token = makeToken();
+
+    const invalidBbox = await request(app)
+      .get('/api/calles/viewport')
+      .set('Authorization', `Bearer ${token}`)
+      .query({ south: 'bad', north: 32.55, west: -117.05, east: -117.0 });
+    expect(invalidBbox.status).toBe(400);
+
+    db.query.mockResolvedValueOnce({ rows: [] });
+    await request(app)
+      .get('/api/calles/viewport')
+      .set('Authorization', `Bearer ${token}`)
+      .query({ south: 32.5, north: 32.55, west: -117.05, east: -117.0, limit: 5000, simplify: 'bad' });
+    expect(db.query.mock.calls[0][0]).not.toMatch(/ST_Simplify/i);
+    expect(db.query.mock.calls[0][1][4]).toBe(1000);
   });
 
   test('POST /api/calles/:id/recalcular computes clamped quality score 100 - total * 10', async () => {
