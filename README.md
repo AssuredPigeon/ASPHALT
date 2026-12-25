@@ -53,7 +53,8 @@ Vialix is a collaborative academic prototype featuring a React Native mobile app
 | **Google OAuth Mobile Flow** | **Integrated contract (pending live OAuth E2E)** | Backend ID-token verification and mobile `login.tsx` (`accessToken`) payload contract are aligned. |
 | **Profile History & Badges Screens** | **Demo data** | Profile history and badge screens currently display static preview data while backend endpoints are ready. |
 | **Backend Automated Tests** | **Implemented and verified** | **12 Jest + Supertest suites (`115` tests)** covering all 8 mounted route modules, `jti`-bound recovery, unified anomaly consensus/batch `SAVEPOINT`s, mobile refresh coordinator state machine, SSL pool configuration, rate limiting, and JWT/tier middleware with mocked database and external services. |
-| **Frontend Tests, CI, Schema Export & ML** | **Planned** | Mobile component tests, GitHub Actions CI, reproducible PostgreSQL DDL/Docker setup, live PostGIS tests, and ML classification are tracked in the roadmap. |
+| **Frontend Static Checks & CI** | **Configured and verified** | `npx tsc --noEmit` (`0` errors), `npm run lint` (`0` errors), and `.github/workflows/ci.yml` (Node.js 22 backend mocked tests/coverage, frontend static checks, and OpenAPI validation). |
+| **Mobile UI Suites, Schema Export, Live PostGIS & ML** | **Planned** | React Native component tests (`jest-expo`), reproducible PostgreSQL DDL/Docker setup, live PostGIS tests, and ML classification are tracked in the roadmap. |
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/TESTING.md](docs/TESTING.md) for specific known limitations, open technical findings, and verified test coverage details.
 

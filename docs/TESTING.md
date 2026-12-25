@@ -7,7 +7,7 @@
 | **Backend REST API, Middleware & Auth Coordinator** | **Implemented and verified** | **12 Jest + Supertest suites (`115` tests)** exercising Express `backend/app.js`, persistent `jti`-bound password recovery, atomic refresh rotation, unified anomaly consensus/batch `SAVEPOINT`s, `LEFT JOIN LATERAL` viewport SQL, trip transactions, mobile refresh coordinator state machine, SSL pool configuration, and rate limiting with mocked PostgreSQL (`pg`), Google OAuth, and Nodemailer |
 | **Frontend Static Checks (TypeScript, ESLint & Metro)** | **Verified (`0` errors)** | `npx tsc --noEmit` passes with **`0` errors**; `npm run lint` (`expo lint`) passes with **`0` errors** and `18` pre-existing warnings (`14` `react-hooks/exhaustive-deps` and `4` unused-variable declarations left untouched intentionally to preserve runtime behavior); `npx expo export --platform android` bundles `1608` Metro modules cleanly (`vialix_auth_session` verified in Hermes bundle; web SSR static export fails at pre-existing `i18n.ts` Node `window` access on `AsyncStorage`). Full UI component suites (`jest-expo`) remain planned |
 | **Live PostgreSQL + PostGIS Integration** | **Planned** | Current backend tests mock `db.query`; real PostGIS spatial engine execution requires a live PostgreSQL+PostGIS container (e.g., Docker Compose) |
-| **GitHub Actions CI** | **Planned** | Automated PR pipeline to be added after frontend tests and TypeScript fixes |
+| **GitHub Actions CI** | **Configured (`.github/workflows/ci.yml`)** | Automated workflow on `push` (`main`, `Tornero`) and `pull_request` (`main`) running `backend-tests` (`npm run test:coverage -- --ci` with mocked DB/external services), `frontend-checks` (`npx tsc --noEmit` + `npm run lint`), and `openapi-validation` (`@redocly/cli@2.99.0`) on Node.js 22 |
 
 ---
 
@@ -95,8 +95,11 @@ Verified via `jest --json`, `jest --runInBand --detectOpenHandles`, and parallel
 
 ---
 
-## 5. Next Testing Milestones
+## 5. GitHub Actions CI & Remaining Milestones
 
-- **GitHub Actions CI (`.github/workflows/ci.yml`):** Run `backend` Jest suite, OpenAPI lint (`@redocly/cli`), and frontend TypeScript/ESLint checks on every PR.
+- **GitHub Actions CI (`.github/workflows/ci.yml`):** Uses `permissions: contents: read` and Node.js `22` with lockfile-cached `npm ci` across three independent jobs:
+  - `backend-tests`: Runs `npm run test:coverage -- --ci` in `backend/` with isolated mocked PostgreSQL/Google/SMTP dependencies.
+  - `frontend-checks`: Runs `npm ci`, `npx tsc --noEmit`, and `npm run lint` in the repository root.
+  - `openapi-validation`: Runs `npx --yes @redocly/cli@2.99.0 lint docs/openapi.yaml`.
 - **Frontend UI Suites (`jest-expo` + `@testing-library/react-native`):** Test `SensorModule` Kalman filtering/thresholds, `AcousticSensor` dB mapping, `StreetQualityLayer`, and map/auth screens.
 - **Live PostGIS Integration Tests:** Execute real spatial queries (`ST_DWithin`, `<->`, `ST_MakeEnvelope`, `ST_Simplify`, `LEFT JOIN LATERAL`, `SAVEPOINT`) against an ephemeral `postgis/postgis` container.
