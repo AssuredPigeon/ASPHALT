@@ -261,7 +261,7 @@ flowchart LR
 
 ## 9. Database Entity-Relationship Model
 
-The diagram below models the entities and foreign-key relationships **verified in backend SQL queries** (see [docs/DATABASE.md](docs/DATABASE.md) for which fields are directly observed vs inferred).
+The diagram below models the entities and foreign-key relationships **verified in backend SQL queries** (see [DATABASE.md](DATABASE.md) for which fields are directly observed vs inferred).
 
 ```mermaid
 erDiagram

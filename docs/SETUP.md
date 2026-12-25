@@ -64,19 +64,26 @@ npm install
 
 ---
 
-## 4. Database Initialization
+## 4. Database Initialization & Street Seeding
 
-Ensure your PostgreSQL database has the PostGIS extension enabled and the schema documented in [DATABASE.md](DATABASE.md) created. *(Note: No automated PostgreSQL DDL migration file is included in this repository yet.)*
+> **Reproducibility Limitation:** A complete from-scratch database installation cannot yet be guaranteed automatically because the original PostgreSQL + PostGIS DDL schema (`CREATE TABLE` / `CREATE EXTENSION` statements) is not currently versioned in this repository. Before running the backend or seeding scripts, you must manually provision the tables and PostGIS extension described in [DATABASE.md](DATABASE.md) (or import a structural schema export).
 
-Once tables exist, seed surface types and import OpenStreetMap street geometries for Tijuana and Tecate:
+Once the schema exists and `backend/.env` is configured, seed surface types and import OpenStreetMap street geometries for Tijuana and Tecate.
 
+**Option A — Run from repository root:**
 ```bash
-# From repository root (or inside backend/)
 node backend/scripts/seed-tipos-superficie.js
 node backend/scripts/import-calles.js
 ```
 
-*(Note: `backend/scripts/benchmark-calles.js` currently has a trailing `lis` identifier on its last line causing a `ReferenceError` if executed unmodified.)*
+**Option B — Run from inside `backend/`:**
+```bash
+cd backend
+node scripts/seed-tipos-superficie.js
+node scripts/import-calles.js
+```
+
+*(Note: `backend/scripts/benchmark-calles.js` currently has a trailing `lis` identifier on line 150 that throws a `ReferenceError` at runtime if executed unmodified; see [ROADMAP.md](ROADMAP.md).)*
 
 ---
 
