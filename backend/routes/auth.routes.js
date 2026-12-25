@@ -348,15 +348,35 @@ router.post("/verify-code", recoveryRateLimiter, async (req, res) => {
     clientDb = await db.connect();
     await clientDb.query("BEGIN");
 
+    const resetJti = crypto.randomUUID();
+
     const result = await clientDb.query(
-      `SELECT id_usuario, code, expires_at, created_at FROM password_resets
-       WHERE id_usuario = $1
-       AND code = $2
-       AND used = FALSE
-       ORDER BY created_at DESC
-       LIMIT 1
-       FOR UPDATE`,
-      [user.id_usuario, code.trim()],
+      `WITH target AS (
+         SELECT ctid, expires_at
+         FROM password_resets
+         WHERE id_usuario = $1
+           AND code = $2
+           AND used = FALSE
+         ORDER BY created_at DESC
+         LIMIT 1
+         FOR UPDATE
+       )
+       UPDATE password_resets pr
+       SET reset_jti = CASE
+             WHEN target.expires_at > NOW() THEN $3
+             ELSE pr.reset_jti
+           END,
+           reset_token_expires_at = CASE
+             WHEN target.expires_at > NOW() THEN LEAST(target.expires_at, NOW() + ($4 * INTERVAL '1 second'))
+             ELSE pr.reset_token_expires_at
+           END
+       FROM target
+       WHERE pr.ctid = target.ctid
+       RETURNING
+         (target.expires_at > NOW()) AS valid_otp,
+         EXTRACT(EPOCH FROM (target.expires_at - NOW())) AS remaining_seconds,
+         target.expires_at AS otp_expires_at`,
+      [user.id_usuario, code.trim(), resetJti, 600],
     );
 
     if (result.rows.length === 0) {
@@ -364,45 +384,25 @@ router.post("/verify-code", recoveryRateLimiter, async (req, res) => {
       return res.status(400).json({ message: "Código inválido" });
     }
 
-    const reset = result.rows[0];
-    const otpExpiresMs = new Date(reset.expires_at).getTime();
-    const remainingSeconds = Math.floor((otpExpiresMs - Date.now()) / 1000);
+    const bound = result.rows[0];
+    const fallbackRemaining = Math.floor(
+      (new Date(bound.otp_expires_at).getTime() - Date.now()) / 1000,
+    );
+    const rawRemaining =
+      typeof bound.remaining_seconds === "number" || typeof bound.remaining_seconds === "string"
+        ? Math.floor(Number(bound.remaining_seconds))
+        : fallbackRemaining;
+    const isValidOtp =
+      bound.valid_otp !== false &&
+      Number.isFinite(rawRemaining) &&
+      rawRemaining > 0;
 
-    if (!Number.isFinite(remainingSeconds) || remainingSeconds <= 0) {
+    if (!isValidOtp) {
       await clientDb.query("ROLLBACK");
       return res.status(400).json({ message: "Código expirado" });
     }
 
-    const ttlSeconds = Math.min(600, remainingSeconds);
-    const resetJti = crypto.randomUUID();
-    const resetTokenExpiresAt = new Date(
-      Math.min(otpExpiresMs, Date.now() + ttlSeconds * 1000),
-    );
-
-    const bindResult = await clientDb.query(
-      `UPDATE password_resets
-       SET reset_jti = $1,
-           reset_token_expires_at = $2
-       WHERE id_usuario = $3
-         AND code = $4
-         AND used = FALSE
-         AND expires_at > NOW()
-         AND ($5::timestamptz IS NULL OR created_at = $5::timestamptz)
-       RETURNING id_usuario`,
-      [
-        resetJti,
-        resetTokenExpiresAt,
-        user.id_usuario,
-        code.trim(),
-        reset.created_at || null,
-      ],
-    );
-
-    if (bindResult.rows.length === 0) {
-      await clientDb.query("ROLLBACK");
-      return res.status(400).json({ message: "Código inválido o expirado" });
-    }
-
+    const ttlSeconds = Math.min(600, rawRemaining);
     const resetToken = generatePasswordResetToken(user.id_usuario, {
       jti: resetJti,
       expiresInSeconds: ttlSeconds,
