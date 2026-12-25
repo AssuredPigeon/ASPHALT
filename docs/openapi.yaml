@@ -487,9 +487,9 @@ paths:
       tags: [Auth]
       summary: Verify a 6-digit password reset OTP code and bind a capped single-use resetToken
       description: >
-        Verifies the active OTP in `password_resets`, persists a fresh `reset_jti` and
-        capped `reset_token_expires_at` (`<= min(10 min, remaining OTP expiry)`), and returns
-        a temporary single-purpose `resetToken`. Requires migration `database/migrations/001_password_reset_jti.sql`.
+        Atomically locates (`FOR UPDATE`) and binds the active OTP row in `password_resets`
+        within a single PostgreSQL CTE (`reset_jti` and capped `reset_token_expires_at <= min(10 min, remaining OTP expiry)`)
+        and returns a temporary single-purpose `resetToken`. Requires migration `database/migrations/001_password_reset_jti.sql`.
       requestBody:
         required: true
         content:

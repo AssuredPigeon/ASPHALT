@@ -70,7 +70,7 @@ Inside a PostgreSQL transaction, marks any prior unused OTP rows for the user as
 - **Responses:** `200 OK` (`{ "message": "Código enviado correctamente" }`), `400` (`"Correo electrónico inválido"`), `404 Not Found` (`{ "message": "Correo no registrado" }`), `429`, `500`.
 
 ### `POST /auth/verify-code`
-Locks and validates the latest unused OTP in `password_resets` (`SELECT ... FOR UPDATE`), binds a fresh UUID `reset_jti` and capped expiration (`min(10 min, remaining OTP expiry)`) onto that exact row, and returns a single-purpose `resetToken` (kept in memory on the mobile client, never stored in URL params).
+Inside a PostgreSQL transaction, locks and updates the latest unused OTP in `password_resets` via a single PostgreSQL CTE (`WITH target AS (... FOR UPDATE) UPDATE ... WHERE pr.ctid = target.ctid`) so timestamp precision and TTL capping (`min(10 min, remaining OTP expiry)`) stay native to PostgreSQL, persists `reset_jti` and `reset_token_expires_at`, and returns a single-purpose `resetToken` (kept in memory on the mobile client, never stored in URL params).
 - **Body:** `{ "email": "driver@example.com", "code": "482910" }`
 - **Responses:** `200 OK` (`{ "message": "Código válido", "resetToken": "<recovery_jwt>" }`), `400` (`"Código inválido"` / `"Código expirado"` / missing fields), `404`, `429`, `500`.
 

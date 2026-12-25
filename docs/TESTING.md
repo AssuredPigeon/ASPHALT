@@ -5,7 +5,7 @@
 | Layer | Status | Scope & Notes |
 | :--- | :--- | :--- |
 | **Backend REST API, Middleware & Auth Coordinator** | **Implemented and verified** | **12 Jest + Supertest suites (`111` tests)** exercising Express `backend/app.js`, persistent `jti`-bound password recovery, atomic refresh rotation, mobile refresh coordinator state machine, SSL pool configuration, and rate limiting with mocked PostgreSQL (`pg`), Google OAuth, and Nodemailer |
-| **Frontend Static Checks (TypeScript & Lint)** | **Partially verified** | `npx tsc --noEmit` passes with **`0` errors** after fixing `app/(tabs)/index.web.tsx`; `npm run lint` reports `0` errors across all auth/session files and **1 pre-existing error** (`react/display-name` in `components/map/AsphaltMap.tsx:106`) plus `26` hook/unused-var warnings; full React Native UI component suites (`jest-expo`) remain planned |
+| **Frontend Static Checks (TypeScript, ESLint & Metro)** | **Verified (`0` errors)** | `npx tsc --noEmit` passes with **`0` errors**; `npm run lint` (`expo lint`) passes with **`0` errors** and `18` pre-existing warnings (`14` `react-hooks/exhaustive-deps` and `4` unused-variable declarations left untouched intentionally to preserve runtime behavior); `npx expo export --platform android` bundles `1608` Metro modules cleanly (`vialix_auth_session` verified in Hermes bundle; web SSR static export fails at pre-existing `i18n.ts` Node `window` access on `AsyncStorage`). Full UI component suites (`jest-expo`) remain planned |
 | **Live PostgreSQL + PostGIS Integration** | **Planned** | Current backend tests mock `db.query`; real PostGIS spatial engine execution requires a live PostgreSQL+PostGIS container (e.g., Docker Compose) |
 | **GitHub Actions CI** | **Planned** | Automated PR pipeline to be added after frontend tests and TypeScript fixes |
 
@@ -77,14 +77,14 @@ Verified via `jest --json`, `jest --runInBand --detectOpenHandles`, and parallel
 
 | File | % Statements | % Branches | % Functions | % Lines |
 | :--- | :---: | :---: | :---: | :---: |
-| **All files** | **99.62%** | **93.33%** | **100.00%** | **99.62%** |
+| **All files** | **99.62%** | **93.35%** | **100.00%** | **99.62%** |
 | `backend/app.js` | 95.83% | 50.00% | 100.00% | 95.83% |
 | `backend/middleware/authMiddleware.js` | 100.00% | 100.00% | 100.00% | 100.00% |
 | `backend/middleware/premiumMiddleware.js` | 100.00% | 100.00% | 100.00% | 100.00% |
 | `backend/middleware/rateLimitMiddleware.js` | 100.00% | 80.00% | 100.00% | 100.00% |
 | `backend/utils/dbConfig.js` | 100.00% | 89.47% | 100.00% | 100.00% |
 | `backend/utils/jwt.js` | 100.00% | 100.00% | 100.00% | 100.00% |
-| `backend/routes/auth.routes.js` | 100.00% | 88.97% | 100.00% | 100.00% |
+| `backend/routes/auth.routes.js` | 100.00% | 89.06% | 100.00% | 100.00% |
 | `backend/routes/anomalias.routes.js` | 98.69% | 98.57% | 100.00% | 98.69% |
 | `backend/routes/viajes.routes.js` | 100.00% | 93.75% | 100.00% | 100.00% |
 | `backend/routes/calles.routes.js` | 100.00% | 100.00% | 100.00% | 100.00% |

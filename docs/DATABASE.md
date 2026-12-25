@@ -94,7 +94,7 @@ CREATE INDEX IF NOT EXISTS idx_password_resets_user_active_jti
   WHERE used = FALSE;
 ```
 
-*(Note: this migration is versioned in the repository and has **not** been executed against remote Supabase.)*
+*(Note: this migration is versioned in the repository and has **not** been executed against remote Supabase. Additionally, `POST /auth/verify-code` selects and updates the active row inside a single PostgreSQL `WITH target AS (... FOR UPDATE) UPDATE ... FROM target WHERE pr.ctid = target.ctid` CTE to avoid JavaScript `Date` millisecond truncation of `created_at`; live execution against PostgreSQL remains pending verification.)*
 
 Once tables and the migration exist, populate surface types and OSM streets via:
 
