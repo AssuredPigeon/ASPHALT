@@ -46,10 +46,10 @@ export default function LoginScreen() {
           id_token: authentication.idToken,
         });
 
-        const { token, refreshToken } = res?.data || {};
+        const { accessToken, refreshToken } = res?.data || {};
 
-        if (token) {
-          await login(token, refreshToken);
+        if (accessToken) {
+          await login(accessToken, refreshToken);
           router.replace("/(tabs)");
         }
       } catch (error) {

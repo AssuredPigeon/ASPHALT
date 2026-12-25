@@ -1,6 +1,10 @@
 import AuthBackground from '@/components/ui/AuthBackground';
 import AuthButton from '@/components/ui/AuthButton';
 import api from '@/services/api';
+import {
+  clearPasswordResetSession,
+  setPasswordResetSession,
+} from '@/utils/passwordResetSession';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -45,13 +49,23 @@ import { Alert, Image, Pressable, StyleSheet, Text, TextInput, View } from 'reac
         try {
         setLoading(true);
 
-        await api.post('/auth/verify-code', {
-            email,
+        const emailParam = Array.isArray(email) ? email[0] : email || '';
+
+        const res = await api.post('/auth/verify-code', {
+            email: emailParam,
             code: finalCode
         });
 
-        // Si es correcto → ir a resetPassword
-        router.push(`/resetPassword?email=${email}`);
+        const resetToken = res?.data?.resetToken;
+        if (!resetToken) {
+            Alert.alert('Error', t('code.errors.wrongCode'));
+            return;
+        }
+
+        setPasswordResetSession({ email: emailParam, resetToken });
+
+        // Si es correcto → ir a resetPassword (autorización en memoria, sin parámetros en URL)
+        router.push('/resetPassword');
 
 
         } catch (error: any) {
@@ -67,8 +81,10 @@ import { Alert, Image, Pressable, StyleSheet, Text, TextInput, View } from 'reac
     const handleResendCode = async () => {
     try {
         setLoading(true);
+        clearPasswordResetSession();
+        const emailParam = Array.isArray(email) ? email[0] : email || '';
 
-        await api.post('/auth/forgot-password', { email });
+        await api.post('/auth/forgot-password', { email: emailParam });
 
         Alert.alert(t('map.ok'), t('code.resendSuccess'));
 

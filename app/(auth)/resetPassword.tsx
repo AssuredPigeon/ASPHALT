@@ -2,9 +2,13 @@ import AuthBackground from '@/components/ui/AuthBackground';
 import AuthButton from '@/components/ui/AuthButton';
 import AuthInput from '@/components/ui/AuthInput';
 import api from '@/services/api';
+import {
+  clearPasswordResetSession,
+  getPasswordResetSession,
+} from '@/utils/passwordResetSession';
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useRouter } from 'expo-router';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -12,11 +16,20 @@ export default function ResetPasswordScreen() {
   const router = useRouter();
   const { t } = useTranslation();
 
-  const { email } = useLocalSearchParams<{ email: string }>();
-  console.log("EMAIL EN RESET:", email);
+  const sessionRef = useRef(getPasswordResetSession());
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+
+  useEffect(() => {
+    if (!sessionRef.current?.resetToken) {
+      router.replace('/recoverPassword');
+    }
+
+    return () => {
+      clearPasswordResetSession();
+    };
+  }, [router]);
 
 
   const validatePassword = (password: string) => {
@@ -51,11 +64,19 @@ export default function ResetPasswordScreen() {
     try {
         setLoading(true);
 
+        const resetToken = sessionRef.current?.resetToken;
+        if (!resetToken) {
+            clearPasswordResetSession();
+            router.replace('/recoverPassword');
+            return;
+        }
+
         await api.post('/auth/reset-password', {
-        email,
+        resetToken,
         password
         });
 
+        clearPasswordResetSession();
         router.replace('/confirmPassword');
 
     } catch (error: any) {
@@ -146,7 +167,10 @@ export default function ResetPasswordScreen() {
           onPress={handleLogin}
         />
 
-        <Pressable onPress={() => router.push('/login')}>
+        <Pressable onPress={() => {
+          clearPasswordResetSession();
+          router.push('/login');
+        }}>
           <Text style={[styles.helper]}>{t('resetPassword.back')}</Text>
         </Pressable>
 
